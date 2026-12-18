@@ -1,11 +1,7 @@
 use poise::serenity_prelude as serenity;
 use reqwest::StatusCode;
 use serde::Deserialize;
-use std::collections::HashSet;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use tokio::sync::Mutex;
-use tokio::time::{Duration, MissedTickBehavior, interval};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,18 +11,11 @@ struct StatusResponse {
     players: Vec<String>,
 }
 
-struct WatchState {
-    initialized: bool,
-    was_online: bool,
-    players: HashSet<String>,
-}
-
 struct BotData {
     http: reqwest::Client,
     trigger_url: String,
     api_key: String,
     general_channel_id: serenity::ChannelId,
-    watch_state: Arc<Mutex<WatchState>>,
 }
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -77,12 +66,6 @@ async fn fetch_status(
     }
 
     Ok((code, None, message))
-}
-
-#[poise::command(slash_command, description_localized("en-US", "Ping the bot"))]
-async fn ping(ctx: Context<'_>) -> Result<(), Error> {
-    ctx.say("pong").await?;
-    Ok(())
 }
 
 #[poise::command(
@@ -154,19 +137,7 @@ async fn redeploy(ctx: Context<'_>) -> Result<(), Error> {
             ctx.say(format!("Redeploy queued: {message}")).await?;
 
             let status_note = match fetch_status(data).await {
-                Ok((StatusCode::OK, Some(st), _)) => {
-                    let mut state = data.watch_state.lock().await;
-                    state.initialized = true;
-                    state.was_online = st.online;
-                    state.players = if st.online {
-                        st.players.iter().cloned().collect()
-                    } else {
-                        HashSet::new()
-                    };
-                    drop(state);
-
-                    format_status_message(&st)
-                }
+                Ok((StatusCode::OK, Some(st), _)) => format_status_message(&st),
                 Ok((err_code, _, err_msg)) => {
                     format!("Status check returned {err_code}: {err_msg}")
                 }
@@ -197,58 +168,6 @@ async fn redeploy(ctx: Context<'_>) -> Result<(), Error> {
     Ok(())
 }
 
-async fn watch_player_changes(http: Arc<serenity::Http>, data: Arc<BotData>) {
-    let mut ticker = interval(Duration::from_secs(60));
-    ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
-
-    loop {
-        ticker.tick().await;
-
-        let Ok((StatusCode::OK, Some(st), _)) = fetch_status(&data).await else {
-            continue;
-        };
-
-        let mut state = data.watch_state.lock().await;
-
-        if !st.online {
-            state.initialized = true;
-            state.was_online = false;
-            state.players.clear();
-            continue;
-        }
-
-        let current: HashSet<String> = st.players.into_iter().collect();
-
-        if !state.initialized || !state.was_online {
-            state.initialized = true;
-            state.was_online = true;
-            state.players = current;
-            continue;
-        }
-
-        let mut joined: Vec<String> = current.difference(&state.players).cloned().collect();
-        let mut left: Vec<String> = state.players.difference(&current).cloned().collect();
-        joined.sort();
-        left.sort();
-
-        state.players = current;
-        drop(state);
-
-        for name in joined {
-            let _ = data
-                .general_channel_id
-                .say(&http, format!("**{name}** joined the server."))
-                .await;
-        }
-        for name in left {
-            let _ = data
-                .general_channel_id
-                .say(&http, format!("**{name}** left the server."))
-                .await;
-        }
-    }
-}
-
 fn read_env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("missing {name}"))
 }
@@ -270,33 +189,26 @@ async fn main() {
         trigger_url,
         api_key,
         general_channel_id: serenity::ChannelId::new(general_channel_id),
-        watch_state: Arc::new(Mutex::new(WatchState {
-            initialized: false,
-            was_online: false,
-            players: HashSet::new(),
-        })),
     });
 
     let intents = serenity::GatewayIntents::non_privileged();
-    let watcher_data = Arc::clone(&bot_data);
-    let watcher_spawned = Arc::new(AtomicBool::new(false));
 
     let framework = poise::Framework::builder()
         .options(poise::FrameworkOptions {
-            commands: vec![ping(), status(), redeploy()],
+            commands: vec![status(), redeploy()],
             ..Default::default()
         })
         .setup(move |ctx, ready, framework| {
             let data_for_setup = Arc::clone(&bot_data);
-            let data_for_loop = Arc::clone(&watcher_data);
-            let spawned = Arc::clone(&watcher_spawned);
             let guild_id = guild_id_override;
             let bot_name = ready.user.name.clone();
             Box::pin(async move {
                 let cmds = &framework.options().commands;
                 let reg_result = match guild_id {
                     Some(gid) => {
-                        if let Err(err) = serenity::Command::set_global_commands(&ctx.http, vec![]).await {
+                        if let Err(err) =
+                            serenity::Command::set_global_commands(&ctx.http, vec![]).await
+                        {
                             eprintln!("Failed to clear global commands: {err}");
                         }
                         poise::builtins::register_in_guild(
@@ -310,16 +222,12 @@ async fn main() {
                 };
 
                 match reg_result {
-                    Ok(_) => println!("Connected as {bot_name}; registered {} commands", cmds.len()),
+                    Ok(_) => {
+                        println!("Connected as {bot_name}; registered {} commands", cmds.len())
+                    }
                     Err(err) => eprintln!("Command registration failed: {err}"),
                 }
 
-                if !spawned.swap(true, Ordering::SeqCst) {
-                    let http = ctx.http.clone();
-                    tokio::spawn(async move {
-                        watch_player_changes(http, data_for_loop).await;
-                    });
-                }
                 Ok(data_for_setup)
             })
         })
