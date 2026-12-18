@@ -296,6 +296,9 @@ async fn main() {
                 let cmds = &framework.options().commands;
                 let reg_result = match guild_id {
                     Some(gid) => {
+                        if let Err(err) = serenity::Command::set_global_commands(&ctx.http, vec![]).await {
+                            eprintln!("Failed to clear global commands: {err}");
+                        }
                         poise::builtins::register_in_guild(
                             ctx,
                             cmds,
