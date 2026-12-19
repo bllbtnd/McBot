@@ -1,25 +1,35 @@
-use crate::{Error, commands, config::Config, trigger_app::TriggerApp};
+use crate::{
+    Error, commands, config::Config, location_store::LocationStore, trigger_app::TriggerApp,
+};
 use poise::serenity_prelude as serenity;
 use std::sync::Arc;
 
 pub struct BotData {
     pub trigger_app: TriggerApp,
     pub general_channel_id: serenity::ChannelId,
+    pub locations: LocationStore,
 }
 
 pub type Context<'a> = poise::Context<'a, Arc<BotData>, Error>;
 
 pub async fn run(config: Config) -> Result<(), Error> {
+    let locations = LocationStore::load("data/locations.json").await?;
     let bot_data = Arc::new(BotData {
         trigger_app: TriggerApp::new(config.trigger_app_url, config.trigger_api_key),
         general_channel_id: serenity::ChannelId::new(config.general_channel_id),
+        locations,
     });
 
     let guild_id_override = config.guild_id;
 
     let framework = poise::Framework::builder()
         .options(poise::FrameworkOptions {
-            commands: vec![commands::status(), commands::redeploy()],
+            commands: vec![
+                commands::status(),
+                commands::redeploy(),
+                commands::locations(),
+                commands::add_location(),
+            ],
             ..Default::default()
         })
         .setup(move |ctx, ready, framework| {

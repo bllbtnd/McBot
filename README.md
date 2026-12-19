@@ -8,6 +8,7 @@ A beginner-friendly Discord bot for checking and redeploying a Minecraft server 
 - `src/config.rs` reads and validates settings from environment variables.
 - `src/bot.rs` connects to Discord and registers the slash commands.
 - `src/commands/` contains one file for each Discord command.
+- `src/location_store.rs` loads and saves locations in a JSON file.
 - `src/trigger_app.rs` makes HTTP requests to the trigger app and formats server status.
 
 ## Configuration
@@ -21,3 +22,9 @@ Set these environment variables before starting the bot:
 - `GUILD_ID` (optional): registers commands in one Discord server while testing. If omitted, commands are registered globally.
 
 Keep tokens and API keys private. Do not commit them to the repository.
+
+## Locations
+
+Use `/add-location` to save a location and `/locations` to view saved locations privately.
+All `/add-location` fields are required. Names are trimmed, repeated spaces are collapsed, and words are title-cased. Coordinates must be whole numbers and are always shown as X, Y, Z. The dimension must be `overworld`, `nether`, or `end`.
+Locations are stored in `data/locations.json`. When running the Docker image, mount a persistent folder at `/app/data` (for example, `-v ./data:/app/data`) so the file survives container replacement.
