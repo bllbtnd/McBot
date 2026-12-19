@@ -2,14 +2,12 @@ use super::{Dimension, Location, LocationStore};
 use std::{
     env,
     path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 fn temporary_file_path() -> PathBuf {
-    let unique_id = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    let unique_id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     env::temp_dir().join(format!(
         "mcbot-locations-{}-{unique_id}.json",
         std::process::id()

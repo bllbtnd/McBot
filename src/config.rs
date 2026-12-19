@@ -13,24 +13,25 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Result<Self, Error> {
-        let discord_token = required_env("DISCORD_TOKEN")?;
-        let trigger_app_url = required_env("TRIGGER_APP_URL")?;
-        let trigger_api_key = required_env("TRIGGER_API_KEY")?;
-        let bot_channel_id = parse_id("BOT_CHANNEL_ID", &required_env("BOT_CHANNEL_ID")?)?;
+        Self::from_lookup(|name| env::var(name))
+    }
+
+    fn from_lookup(
+        mut lookup: impl FnMut(&str) -> Result<String, env::VarError>,
+    ) -> Result<Self, Error> {
+        let discord_token = required_env("DISCORD_TOKEN", &mut lookup)?;
+        let trigger_app_url = required_env("TRIGGER_APP_URL", &mut lookup)?;
+        let trigger_api_key = required_env("TRIGGER_API_KEY", &mut lookup)?;
+        let bot_channel_id = parse_id(
+            "BOT_CHANNEL_ID",
+            &required_env("BOT_CHANNEL_ID", &mut lookup)?,
+        )?;
         let announcements_channel_id = parse_id(
             "ANNOUNCEMENTS_CHANNEL_ID",
-            &required_env("ANNOUNCEMENTS_CHANNEL_ID")?,
+            &required_env("ANNOUNCEMENTS_CHANNEL_ID", &mut lookup)?,
         )?;
-        let bot_info_message_id = match env::var("BOT_INFO_MESSAGE_ID") {
-            Ok(value) => Some(parse_id("BOT_INFO_MESSAGE_ID", &value)?),
-            Err(env::VarError::NotPresent) => None,
-            Err(error) => return Err(error.into()),
-        };
-        let guild_id = match env::var("GUILD_ID") {
-            Ok(value) => Some(parse_id("GUILD_ID", &value)?),
-            Err(env::VarError::NotPresent) => None,
-            Err(error) => return Err(error.into()),
-        };
+        let bot_info_message_id = optional_id("BOT_INFO_MESSAGE_ID", &mut lookup)?;
+        let guild_id = optional_id("GUILD_ID", &mut lookup)?;
 
         Ok(Self {
             discord_token,
@@ -44,14 +45,28 @@ impl Config {
     }
 }
 
-fn required_env(name: &str) -> Result<String, Error> {
-    env::var(name).map_err(|_| {
+fn required_env(
+    name: &str,
+    lookup: &mut impl FnMut(&str) -> Result<String, env::VarError>,
+) -> Result<String, Error> {
+    lookup(name).map_err(|_| {
         io::Error::new(
             ErrorKind::NotFound,
             format!("missing required environment variable {name}"),
         )
         .into()
     })
+}
+
+fn optional_id(
+    name: &str,
+    lookup: &mut impl FnMut(&str) -> Result<String, env::VarError>,
+) -> Result<Option<u64>, Error> {
+    match lookup(name) {
+        Ok(value) => Ok(Some(parse_id(name, &value)?)),
+        Err(env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn parse_id(name: &str, value: &str) -> Result<u64, Error> {
@@ -63,3 +78,7 @@ fn parse_id(name: &str, value: &str) -> Result<u64, Error> {
         .into()
     })
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/config.rs"]
+mod tests;

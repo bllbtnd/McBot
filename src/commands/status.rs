@@ -1,7 +1,7 @@
 use crate::{
     Error,
     bot::{Context, check_bot_channel},
-    trigger_app::format_status_message,
+    trigger_app::{ApiReply, ServerStatus, format_status_message},
 };
 use poise::serenity_prelude::StatusCode;
 
@@ -23,19 +23,22 @@ pub async fn status(ctx: Context<'_>) -> Result<(), Error> {
         }
     };
 
-    match (reply.status, reply.data) {
-        (StatusCode::OK, Some(status)) => {
-            ctx.say(format_status_message(&status)).await?;
-        }
-        (StatusCode::UNAUTHORIZED, _) => {
-            ctx.say("Unauthorized: check TRIGGER_API_KEY / RESTART_PASSWORD.")
-                .await?;
-        }
-        (status, _) => {
-            ctx.say(format!("Trigger app returned {status}: {}", reply.message))
-                .await?;
-        }
-    }
-
+    ctx.say(status_reply_message(reply)).await?;
     Ok(())
 }
+
+fn status_reply_message(reply: ApiReply<ServerStatus>) -> String {
+    match (reply.status, reply.data) {
+        (StatusCode::OK, Some(status)) => format_status_message(&status),
+        (StatusCode::UNAUTHORIZED, _) => {
+            "Unauthorized: check TRIGGER_API_KEY / RESTART_PASSWORD.".to_string()
+        }
+        (status, _) => {
+            format!("Trigger app returned {status}: {}", reply.message)
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/commands/status.rs"]
+mod tests;
