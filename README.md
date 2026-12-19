@@ -12,6 +12,8 @@ A beginner-friendly Discord bot for checking and redeploying a Minecraft server 
 - `src/trigger_app.rs` makes HTTP requests to the trigger app and formats server status.
 - Unit tests live under `tests/unit/`, grouped by the module they cover. Run them with `cargo test`.
 
+The Docker build runs all tests before compiling the release binary. If a test fails, the image build stops and deployment cannot proceed. On Railway, select the Dockerfile builder so deployment uses this test gate.
+
 ## Configuration
 
 Set these environment variables before starting the bot:
