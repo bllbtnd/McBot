@@ -16,7 +16,7 @@ pub struct Location {
     pub dimension: Dimension,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, poise::ChoiceParameter)]
 #[serde(rename_all = "lowercase")]
 pub enum Dimension {
     Overworld,
