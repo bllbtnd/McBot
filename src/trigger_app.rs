@@ -139,20 +139,5 @@ fn response_message(body: &serde_json::Value) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::AnnouncementRequest;
-
-    #[test]
-    fn announcement_json_omits_unspecified_color() {
-        let request = AnnouncementRequest {
-            username: "Alex",
-            message: "Hello",
-            color: None,
-        };
-        let value = serde_json::to_value(request).unwrap();
-
-        assert_eq!(value["username"], "Alex");
-        assert_eq!(value["message"], "Hello");
-        assert!(value.get("color").is_none());
-    }
-}
+#[path = "../tests/unit/trigger_app.rs"]
+mod tests;

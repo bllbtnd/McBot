@@ -215,46 +215,5 @@ fn normalize_message(message: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        AnnouncementColor, MinecraftDelivery, announcement_embed, delivery_summary,
-        normalize_message, normalize_username,
-    };
-
-    #[test]
-    fn announcement_text_is_cleaned_and_username_is_limited() {
-        assert_eq!(
-            normalize_message("  Hello\n Minecraft\t!  "),
-            "Hello Minecraft !"
-        );
-        assert_eq!(normalize_message(" \n\t "), "");
-        assert_eq!(normalize_username("  Alex\nTheBuilder  "), "AlexTheBuilder");
-        assert_eq!(normalize_username(&"a".repeat(40)).chars().count(), 32);
-    }
-
-    #[test]
-    fn offline_announcement_reports_discord_only_delivery() {
-        assert_eq!(
-            delivery_summary(None, MinecraftDelivery::Offline),
-            "Your announcement was posted to Discord only; the Minecraft server is offline."
-        );
-    }
-
-    #[test]
-    fn rcon_failure_reports_discord_only_delivery() {
-        assert_eq!(
-            delivery_summary(None, MinecraftDelivery::RconUnavailable),
-            "Your announcement was posted to Discord only; Minecraft RCON is unavailable."
-        );
-    }
-
-    #[test]
-    fn announcement_embed_uses_the_selected_color() {
-        let embed = announcement_embed("Alex", "Hello", Some(AnnouncementColor::Aqua));
-        let value = serde_json::to_value(embed).unwrap();
-
-        assert_eq!(value["author"]["name"], "Alex");
-        assert_eq!(value["description"], "Hello");
-        assert_eq!(value["color"], 5636095);
-    }
-}
+#[path = "../../tests/unit/commands/announce.rs"]
+mod tests;

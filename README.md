@@ -10,6 +10,7 @@ A beginner-friendly Discord bot for checking and redeploying a Minecraft server 
 - `src/commands/` contains one file for each Discord command.
 - `src/location_store.rs` loads and saves locations in a JSON file.
 - `src/trigger_app.rs` makes HTTP requests to the trigger app and formats server status.
+- Unit tests live under `tests/unit/`, grouped by the module they cover. Run them with `cargo test`.
 
 ## Configuration
 
