@@ -11,6 +11,7 @@ use std::{
 pub struct BotData {
     pub trigger_app: TriggerApp,
     pub bot_channel_id: serenity::ChannelId,
+    pub announcements_channel_id: serenity::ChannelId,
     pub locations: LocationStore,
     pub command_guide: tokio::sync::RwLock<Option<CreateEmbed>>,
 }
@@ -159,10 +160,12 @@ async fn publish_or_update_command_guide(
 pub async fn run(config: Config) -> Result<(), Error> {
     let locations = LocationStore::load("data/locations.json").await?;
     let bot_channel_id = serenity::ChannelId::new(config.bot_channel_id);
+    let announcements_channel_id = serenity::ChannelId::new(config.announcements_channel_id);
     let bot_info_message_id = config.bot_info_message_id;
     let bot_data = Arc::new(BotData {
         trigger_app: TriggerApp::new(config.trigger_app_url, config.trigger_api_key),
         bot_channel_id,
+        announcements_channel_id,
         locations,
         command_guide: tokio::sync::RwLock::new(None),
     });
@@ -174,6 +177,7 @@ pub async fn run(config: Config) -> Result<(), Error> {
             commands: vec![
                 commands::help(),
                 commands::status(),
+                commands::announce(),
                 commands::redeploy(),
                 commands::locations(),
                 commands::add_location(),

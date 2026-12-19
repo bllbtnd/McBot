@@ -6,6 +6,7 @@ pub struct Config {
     pub trigger_app_url: String,
     pub trigger_api_key: String,
     pub bot_channel_id: u64,
+    pub announcements_channel_id: u64,
     pub bot_info_message_id: Option<u64>,
     pub guild_id: Option<u64>,
 }
@@ -16,6 +17,10 @@ impl Config {
         let trigger_app_url = required_env("TRIGGER_APP_URL")?;
         let trigger_api_key = required_env("TRIGGER_API_KEY")?;
         let bot_channel_id = parse_id("BOT_CHANNEL_ID", &required_env("BOT_CHANNEL_ID")?)?;
+        let announcements_channel_id = parse_id(
+            "ANNOUNCEMENTS_CHANNEL_ID",
+            &required_env("ANNOUNCEMENTS_CHANNEL_ID")?,
+        )?;
         let bot_info_message_id = match env::var("BOT_INFO_MESSAGE_ID") {
             Ok(value) => Some(parse_id("BOT_INFO_MESSAGE_ID", &value)?),
             Err(env::VarError::NotPresent) => None,
@@ -32,6 +37,7 @@ impl Config {
             trigger_app_url,
             trigger_api_key,
             bot_channel_id,
+            announcements_channel_id,
             bot_info_message_id,
             guild_id,
         })

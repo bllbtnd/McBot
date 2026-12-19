@@ -19,10 +19,12 @@ Set these environment variables before starting the bot:
 - `TRIGGER_APP_URL`: the base URL of the trigger app.
 - `TRIGGER_API_KEY`: the API key used to authenticate with the trigger app.
 - `BOT_CHANNEL_ID`: the only Discord channel where the bot accepts slash commands.
+- `ANNOUNCEMENTS_CHANNEL_ID`: the Discord channel where `/announce` posts every announcement.
 - `BOT_INFO_MESSAGE_ID` (optional for first startup): the ID of the bot-authored message in `BOT_CHANNEL_ID` that contains the command guide.
 - `GUILD_ID` (optional): registers commands in one Discord server while testing. If omitted, commands are registered globally.
 
 Keep tokens and API keys private. Do not commit them to the repository.
+Set `ANNOUNCEMENTS_CHANNEL_ID` in Railway to the Discord channel ID. The bot needs permission to view that channel, send messages, and embed links.
 The bot updates the command-guide message on startup with its restart time, online status, version, command scope, avatar, and current slash-command instructions. If `BOT_INFO_MESSAGE_ID` is not set, it creates a guide message and prints its ID in the startup log. Pin that message and set the ID as a secret for future updates. The bot can only edit messages authored by itself.
 
 ## Locations
@@ -32,3 +34,7 @@ Use slash commands in the channel configured by `BOT_CHANNEL_ID`. If a command i
 Use `/help` to privately view the full command guide. Use `/add-location` to save a location and `/locations` to view saved locations privately, optionally filtered by dimension.
 All `/add-location` fields are required. Names are trimmed, repeated spaces are collapsed, and words are title-cased. Names are unique after normalization, so the same location cannot be added twice. Coordinates must be whole numbers and are always shown as X, Y, Z. The dimension must be `overworld`, `nether`, or `end`.
 Locations are stored in `data/locations.json`. When running the Docker image, mount a persistent folder at `/app/data` (for example, `-v ./data:/app/data`) so the file survives container replacement.
+
+## Announcements
+
+Use `/announce` to send a message to players in Minecraft and post it in `ANNOUNCEMENTS_CHANNEL_ID`. The message is trimmed, control characters and newlines are replaced with spaces, and its cleaned length must be 1-256 characters. The optional color can be `gold`, `aqua`, `green`, `red`, `yellow`, `white`, `gray`, or `light_purple`; the Discord embed uses the same color. Discord replies are private. If Minecraft is offline, the message still appears in Discord and the command tells you it was sent there only.
