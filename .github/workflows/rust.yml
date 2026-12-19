@@ -2,9 +2,7 @@ name: Rust CI
 
 on:
   push:
-    branches: [ "master" ]
   pull_request:
-    branches: [ "master" ]
 
 env:
   CARGO_TERM_COLOR: always
@@ -22,7 +20,7 @@ jobs:
 
   notify-discord:
     needs: build
-    if: always() && github.event_name == 'push' && needs.build.result != 'cancelled'
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.build.result != 'cancelled'
     runs-on: ubuntu-latest
 
     steps:
