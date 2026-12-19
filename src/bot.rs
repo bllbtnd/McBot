@@ -12,6 +12,7 @@ pub struct BotData {
     pub trigger_app: TriggerApp,
     pub bot_channel_id: serenity::ChannelId,
     pub locations: LocationStore,
+    pub command_guide: tokio::sync::RwLock<Option<CreateEmbed>>,
 }
 
 pub type Context<'a> = poise::Context<'a, Arc<BotData>, Error>;
@@ -126,21 +127,8 @@ async fn publish_or_update_command_guide(
     bot_channel_id: serenity::ChannelId,
     message_id: Option<u64>,
     bot_user_id: serenity::UserId,
-    bot_name: &str,
-    avatar_url: &str,
-    started_at: u64,
-    command_scope: &str,
-    commands: &[poise::Command<Arc<BotData>, Error>],
+    guide: CreateEmbed,
 ) -> Result<(serenity::MessageId, bool), Error> {
-    let guide = build_command_guide(
-        commands,
-        bot_channel_id,
-        bot_name,
-        bot_user_id,
-        avatar_url,
-        started_at,
-        command_scope,
-    );
     match message_id {
         Some(message_id) => {
             let mut message = bot_channel_id
@@ -176,6 +164,7 @@ pub async fn run(config: Config) -> Result<(), Error> {
         trigger_app: TriggerApp::new(config.trigger_app_url, config.trigger_api_key),
         bot_channel_id,
         locations,
+        command_guide: tokio::sync::RwLock::new(None),
     });
 
     let guild_id_override = config.guild_id;
@@ -183,6 +172,7 @@ pub async fn run(config: Config) -> Result<(), Error> {
     let framework = poise::Framework::builder()
         .options(poise::FrameworkOptions {
             commands: vec![
+                commands::help(),
                 commands::status(),
                 commands::redeploy(),
                 commands::locations(),
@@ -225,18 +215,24 @@ pub async fn run(config: Config) -> Result<(), Error> {
                 } else {
                     "Global"
                 };
+                let guide = build_command_guide(
+                    registered_commands,
+                    bot_data.bot_channel_id,
+                    &bot_name,
+                    bot_user_id,
+                    &avatar_url,
+                    started_at,
+                    command_scope,
+                );
                 let (guide_message_id, created) = publish_or_update_command_guide(
                     ctx,
                     bot_data.bot_channel_id,
                     bot_info_message_id,
                     bot_user_id,
-                    &bot_name,
-                    &avatar_url,
-                    started_at,
-                    command_scope,
-                    registered_commands,
+                    guide.clone(),
                 )
                 .await?;
+                *bot_data.command_guide.write().await = Some(guide);
                 if created {
                     println!(
                         "Connected as {bot_name}; registered {} commands and created the command guide. Pin message {} and set BOT_INFO_MESSAGE_ID to this ID for future updates.",

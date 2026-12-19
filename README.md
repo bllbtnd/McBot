@@ -29,6 +29,6 @@ The bot updates the command-guide message on startup with its restart time, onli
 
 Use slash commands in the channel configured by `BOT_CHANNEL_ID`. If a command is run elsewhere, the bot privately points the user to the configured channel. All command responses are private to the person who ran the command.
 
-Use `/add-location` to save a location and `/locations` to view saved locations privately.
+Use `/help` to privately view the full command guide. Use `/add-location` to save a location and `/locations` to view saved locations privately.
 All `/add-location` fields are required. Names are trimmed, repeated spaces are collapsed, and words are title-cased. Names are unique after normalization, so the same location cannot be added twice. Coordinates must be whole numbers and are always shown as X, Y, Z. The dimension must be `overworld`, `nether`, or `end`.
 Locations are stored in `data/locations.json`. When running the Docker image, mount a persistent folder at `/app/data` (for example, `-v ./data:/app/data`) so the file survives container replacement.

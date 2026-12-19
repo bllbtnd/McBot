@@ -3,6 +3,10 @@ use crate::{
     bot::{Context, check_bot_channel},
     location_store::{Dimension, Location, normalize_location_name},
 };
+use poise::{
+    CreateReply,
+    serenity_prelude::{Colour, builder::CreateEmbed, builder::CreateEmbedFooter},
+};
 use std::str::FromStr;
 
 #[poise::command(
@@ -79,25 +83,36 @@ pub async fn locations(ctx: Context<'_>) -> Result<(), Error> {
 
     let locations = ctx.data().locations.list().await;
     if locations.is_empty() {
-        ctx.say("No locations have been added yet.").await?;
+        let embed = CreateEmbed::new()
+            .title("📍 Minecraft Locations")
+            .description("No locations have been added yet.")
+            .color(Colour::from_rgb(69, 130, 91))
+            .footer(CreateEmbedFooter::new("Use /add-location to save a place."));
+        ctx.send(CreateReply::default().embed(embed).ephemeral(true))
+            .await?;
         return Ok(());
     }
 
-    let message = locations
-        .iter()
-        .map(|location| {
-            format!(
-                "**{}** — X {}, Y {}, Z {} ({})",
-                location.name,
-                location.coordinates[0],
-                location.coordinates[1],
-                location.coordinates[2],
-                location.dimension
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let mut embed = CreateEmbed::new()
+        .title("📍 Minecraft Locations")
+        .description("Your saved destinations:")
+        .color(Colour::from_rgb(69, 130, 91))
+        .footer(CreateEmbedFooter::new(
+            "Coordinates are X, Y, Z. Use /add-location to add another.",
+        ));
 
-    ctx.say(message).await?;
+    for location in locations {
+        embed = embed.field(
+            format!("{} · {}", location.name, location.dimension),
+            format!(
+                "**X** `{}`  ·  **Y** `{}`  ·  **Z** `{}`",
+                location.coordinates[0], location.coordinates[1], location.coordinates[2]
+            ),
+            false,
+        );
+    }
+
+    ctx.send(CreateReply::default().embed(embed).ephemeral(true))
+        .await?;
     Ok(())
 }
