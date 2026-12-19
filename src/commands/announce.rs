@@ -4,7 +4,8 @@ use crate::{
 };
 use poise::serenity_prelude::{
     self as serenity, ButtonStyle, ComponentInteractionCollector, CreateActionRow, CreateButton,
-    CreateEmbedFooter, CreateInteractionResponse, ModalInteractionCollector, StatusCode,
+    CreateEmbedFooter, CreateInteractionResponse, CreateInteractionResponseMessage,
+    ModalInteractionCollector, StatusCode,
     builder::{CreateEmbed, CreateEmbedAuthor, CreateMessage},
 };
 use poise::{CreateReply, Modal};
@@ -112,11 +113,16 @@ pub async fn announce(
             }
             Some(edit) = edits.next(), if modal_id.is_some() => {
                 modal_id = None;
-                edit.create_response(discord, CreateInteractionResponse::Acknowledge).await?;
-                let edited = normalize_message(&EditAnnouncement::parse(edit.data)?.message);
+                let edited = normalize_message(&EditAnnouncement::parse(edit.data.clone())?.message);
                 if !(1..=256).contains(&edited.chars().count()) {
-                    break Some("Invalid edit · Use 1–256 characters");
+                    // Keep the previous draft and preview open; only reject this edit.
+                    let warning = CreateInteractionResponseMessage::new()
+                        .ephemeral(true)
+                        .content("Edit ignored · The message must be 1–256 characters after cleanup. Your previous draft is unchanged.");
+                    edit.create_response(discord, CreateInteractionResponse::Message(warning)).await?;
+                    continue;
                 }
+                edit.create_response(discord, CreateInteractionResponse::Acknowledge).await?;
                 message = edited;
                 reply.edit(ctx, draft(&message)).await?;
             }
