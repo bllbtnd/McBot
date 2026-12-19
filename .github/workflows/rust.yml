@@ -1,4 +1,4 @@
-name: CI
+name: Rust CI
 
 on:
   push:
@@ -59,7 +59,7 @@ jobs:
             --arg success_description "$SUCCESS_DESCRIPTION" \
             --arg failure_description "$FAILURE_DESCRIPTION" \
             '{
-              username: "Rust CI",
+              username: "CI",
               embeds: [{
                 title: (if $result == "success" then "✅ " + $success_title else "❌ " + $failure_title end),
                 description: ((if $result == "success" then $success_description else $failure_description end) + "\n\n[View workflow run](" + $run_url + ")"),
