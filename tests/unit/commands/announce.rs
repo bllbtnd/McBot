@@ -57,6 +57,7 @@ mod delivery_feedback {
         {
             assert_eq!(row["components"][i]["custom_id"], *id);
         }
+        assert_eq!(row["components"][0]["label"], "Send");
         let receipt = closed_reply(delivery_receipt(true, MinecraftDelivery::Sent));
         assert_eq!(receipt.ephemeral, Some(true));
         assert!(receipt.components.unwrap().is_empty());

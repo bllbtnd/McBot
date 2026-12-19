@@ -96,7 +96,7 @@ pub async fn announce(
             .author_id(ctx.author().id)
             .custom_ids(modal_id.clone().into_iter().collect());
         tokio::select! {
-            _ = tokio::time::sleep_until(deadline.into()) => break Some("Preview expired"),
+            _ = tokio::time::sleep_until(deadline.into()) => break None,
             Some(click) = buttons.next() => {
                 if click.data.custom_id == "announce_edit" {
                     let key = click.id.to_string();
@@ -244,14 +244,14 @@ fn preview(
             false,
         )
         .footer(CreateEmbedFooter::new(
-            "Expires after 3 minutes · Discord still receives the post if Minecraft is offline",
+            "Sends automatically after 3 minutes · Discord still receives the post if Minecraft is offline",
         ));
     CreateReply::default()
         .ephemeral(true)
         .embed(embed)
         .components(vec![CreateActionRow::Buttons(vec![
             CreateButton::new("announce_send")
-                .label("Send to both")
+                .label("Send")
                 .style(ButtonStyle::Primary),
             CreateButton::new("announce_edit")
                 .label("Edit")
