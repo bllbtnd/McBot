@@ -11,12 +11,44 @@ env:
 
 jobs:
   build:
-
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v4
-    - name: Build
-      run: cargo build --verbose
-    - name: Run tests
-      run: cargo test --verbose
+      - uses: actions/checkout@v4
+      - name: Build
+        run: cargo build --locked --verbose
+      - name: Run tests
+        run: cargo test --locked --verbose
+
+  notify-discord:
+    needs: build
+    if: always() && github.event_name == 'push' && needs.build.result != 'cancelled'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Send build result to Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          RESULT: ${{ needs.build.result }}
+          WORKFLOW: ${{ github.workflow }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "::error::Set the DISCORD_WEBHOOK_URL repository secret."
+            exit 1
+          fi
+
+          payload=$(jq -n \
+            --arg repository "$REPOSITORY" \
+            --arg branch "$BRANCH" \
+            --arg sha "$COMMIT_SHA" \
+            --arg result "$RESULT" \
+            --arg workflow "$WORKFLOW" \
+            '{content: ((if $result == "success" then "✅" else "❌" end) + " **" + $workflow + "** " + $result + " for **" + $repository + "** on `" + $branch + "` (commit `" + $sha[0:7] + "`).")}')
+
+          curl --fail-with-body --silent --show-error \
+            --header "Content-Type: application/json" \
+            --data "$payload" \
+            "$DISCORD_WEBHOOK_URL"

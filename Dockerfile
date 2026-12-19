@@ -3,6 +3,7 @@ WORKDIR /app
 
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
+COPY tests ./tests
 
 RUN cargo test --locked
 RUN cargo build --release --locked

@@ -14,6 +14,8 @@ A beginner-friendly Discord bot for checking and redeploying a Minecraft server 
 
 The Docker build runs all tests before compiling the release binary. If a test fails, the image build stops and deployment cannot proceed. On Railway, select the Dockerfile builder so deployment uses this test gate.
 
+The GitHub Actions Rust and Docker workflows run for pushes and pull requests to `master`. On pushes, each workflow sends a Discord success or failure message using the repository secret `DISCORD_WEBHOOK_URL`. Add the webhook URL under **Settings → Secrets and variables → Actions**. Pull requests run checks but do not send Discord messages.
+
 ## Configuration
 
 Set these environment variables before starting the bot:
