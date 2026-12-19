@@ -34,6 +34,12 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
           RESULT: ${{ needs.build.result }}
           WORKFLOW: ${{ github.workflow }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+          SUCCESS_TITLE: Rust checks passed
+          FAILURE_TITLE: Rust checks failed
+          SUCCESS_DESCRIPTION: The Rust build and test suite completed successfully.
+          FAILURE_DESCRIPTION: The Rust build or test suite failed. Open the workflow run for details.
         run: |
           if [ -z "$DISCORD_WEBHOOK_URL" ]; then
             echo "::error::Set the DISCORD_WEBHOOK_URL repository secret."
@@ -46,7 +52,26 @@ jobs:
             --arg sha "$COMMIT_SHA" \
             --arg result "$RESULT" \
             --arg workflow "$WORKFLOW" \
-            '{content: ((if $result == "success" then "✅" else "❌" end) + " **" + $workflow + "** " + $result + " for **" + $repository + "** on `" + $branch + "` (commit `" + $sha[0:7] + "`).")}')
+            --arg run_url "$RUN_URL" \
+            --arg commit_url "$COMMIT_URL" \
+            --arg success_title "$SUCCESS_TITLE" \
+            --arg failure_title "$FAILURE_TITLE" \
+            --arg success_description "$SUCCESS_DESCRIPTION" \
+            --arg failure_description "$FAILURE_DESCRIPTION" \
+            '{
+              embeds: [{
+                title: (if $result == "success" then "✅ " + $success_title else "❌ " + $failure_title end),
+                description: ((if $result == "success" then $success_description else $failure_description end) + "\n\n[View workflow run](" + $run_url + ")"),
+                color: (if $result == "success" then 5763719 else 15548997 end),
+                fields: [
+                  {name: "Source", value: "GitHub Actions", inline: true},
+                  {name: "Status", value: (if $result == "success" then "Passed" else "Failed" end), inline: true},
+                  {name: "Branch", value: ("`" + $branch + "`"), inline: true},
+                  {name: "Commit", value: ("[`" + $sha[0:7] + "`](" + $commit_url + ")"), inline: true}
+                ],
+                footer: {text: ($repository + " · " + $workflow)}
+              }]
+            }')
 
           curl --fail-with-body --silent --show-error \
             --header "Content-Type: application/json" \
