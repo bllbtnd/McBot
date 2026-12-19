@@ -16,8 +16,6 @@ enum AnnouncementColor {
     Yellow,
     White,
     Gray,
-    #[name = "light_purple"]
-    LightPurple,
 }
 
 impl AnnouncementColor {
@@ -30,7 +28,6 @@ impl AnnouncementColor {
             Self::Yellow => "yellow",
             Self::White => "white",
             Self::Gray => "gray",
-            Self::LightPurple => "light_purple",
         }
     }
 
@@ -43,7 +40,6 @@ impl AnnouncementColor {
             Self::Yellow => serenity::Colour::from_rgb(255, 255, 85),
             Self::White => serenity::Colour::from_rgb(255, 255, 255),
             Self::Gray => serenity::Colour::from_rgb(170, 170, 170),
-            Self::LightPurple => serenity::Colour::from_rgb(255, 85, 255),
         }
     }
 }
@@ -55,8 +51,9 @@ impl AnnouncementColor {
 pub async fn announce(
     ctx: Context<'_>,
     #[description = "Message to broadcast (up to 256 characters)"] message: String,
-    #[description = "Optional: gold, aqua, green, red, yellow, white, gray, or light_purple"]
-    color: Option<AnnouncementColor>,
+    #[description = "Optional: gold, aqua, green, red, yellow, white, or gray"] color: Option<
+        AnnouncementColor,
+    >,
 ) -> Result<(), Error> {
     if !check_bot_channel(&ctx).await? {
         return Ok(());
@@ -127,6 +124,7 @@ fn announcement_embed(
 enum MinecraftDelivery {
     Sent,
     Offline,
+    RconUnavailable,
     Failed(String),
 }
 
@@ -152,9 +150,7 @@ fn minecraft_delivery_result(
         StatusCode::INTERNAL_SERVER_ERROR => MinecraftDelivery::Failed(
             "the trigger app is missing its RESTART_PASSWORD configuration".to_string(),
         ),
-        StatusCode::SERVICE_UNAVAILABLE => {
-            MinecraftDelivery::Failed("Minecraft RCON is unavailable".to_string())
-        }
+        StatusCode::SERVICE_UNAVAILABLE => MinecraftDelivery::RconUnavailable,
         status => {
             MinecraftDelivery::Failed(format!("trigger app returned {status}: {}", reply.message))
         }
@@ -170,6 +166,10 @@ fn delivery_summary(discord_error: Option<String>, minecraft: MinecraftDelivery)
             "Your announcement was posted to Discord only; the Minecraft server is offline."
                 .to_string()
         }
+        (None, MinecraftDelivery::RconUnavailable) => {
+            "Your announcement was posted to Discord only; Minecraft RCON is unavailable."
+                .to_string()
+        }
         (None, MinecraftDelivery::Failed(error)) => {
             format!("Your announcement was posted to Discord, but not to Minecraft: {error}.")
         }
@@ -178,6 +178,9 @@ fn delivery_summary(discord_error: Option<String>, minecraft: MinecraftDelivery)
         ),
         (Some(discord_error), MinecraftDelivery::Offline) => format!(
             "The Minecraft server is offline, and the announcement could not be posted to the Discord announcements channel: {discord_error}."
+        ),
+        (Some(discord_error), MinecraftDelivery::RconUnavailable) => format!(
+            "Minecraft RCON is unavailable, and the announcement could not be posted to the Discord announcements channel: {discord_error}."
         ),
         (Some(discord_error), MinecraftDelivery::Failed(minecraft_error)) => format!(
             "The announcement could not be posted to the Discord announcements channel ({discord_error}) or sent to Minecraft ({minecraft_error})."
@@ -234,6 +237,14 @@ mod tests {
         assert_eq!(
             delivery_summary(None, MinecraftDelivery::Offline),
             "Your announcement was posted to Discord only; the Minecraft server is offline."
+        );
+    }
+
+    #[test]
+    fn rcon_failure_reports_discord_only_delivery() {
+        assert_eq!(
+            delivery_summary(None, MinecraftDelivery::RconUnavailable),
+            "Your announcement was posted to Discord only; Minecraft RCON is unavailable."
         );
     }
 

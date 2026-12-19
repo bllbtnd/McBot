@@ -37,4 +37,4 @@ Locations are stored in `data/locations.json`. When running the Docker image, mo
 
 ## Announcements
 
-Use `/announce` to send a message to players in Minecraft and post it in `ANNOUNCEMENTS_CHANNEL_ID`. The message is trimmed, control characters and newlines are replaced with spaces, and its cleaned length must be 1-256 characters. The optional color can be `gold`, `aqua`, `green`, `red`, `yellow`, `white`, `gray`, or `light_purple`; the Discord embed uses the same color. Discord replies are private. If Minecraft is offline, the message still appears in Discord and the command tells you it was sent there only.
+Use `/announce` to send a message to players in Minecraft and post it in `ANNOUNCEMENTS_CHANNEL_ID`. The message is trimmed, control characters and newlines are replaced with spaces, and its cleaned length must be 1-256 characters. The optional color can be `gold`, `aqua`, `green`, `red`, `yellow`, `white`, or `gray`; the Discord embed uses the same color. Discord replies are private. If Minecraft is offline, the message still appears in Discord and the command tells you it was sent there only.
