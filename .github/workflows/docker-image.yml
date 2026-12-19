@@ -1,10 +1,7 @@
 name: Docker Image CI
 
 on:
-  push:
-    branches: [ "master" ]
   pull_request:
-    branches: [ "master" ]
 
 jobs:
   build:
@@ -14,62 +11,3 @@ jobs:
       - uses: actions/checkout@v6
       - name: Build the Docker image
         run: docker build . --file Dockerfile --tag my-image-name:$(date +%s)
-
-  notify-discord:
-    needs: build
-    if: always() && github.event_name == 'push' && needs.build.result != 'cancelled'
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Send build result to Discord
-        env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          REPOSITORY: ${{ github.repository }}
-          BRANCH: ${{ github.ref_name }}
-          COMMIT_SHA: ${{ github.sha }}
-          RESULT: ${{ needs.build.result }}
-          WORKFLOW: ${{ github.workflow }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
-          SUCCESS_TITLE: Docker image built
-          FAILURE_TITLE: Docker image build failed
-          SUCCESS_DESCRIPTION: The Docker image built successfully, including its test run.
-          FAILURE_DESCRIPTION: The Docker image build or its tests failed. Open the workflow run for details.
-        run: |
-          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
-            echo "::error::Set the DISCORD_WEBHOOK_URL repository secret."
-            exit 1
-          fi
-
-          payload=$(jq -n \
-            --arg repository "$REPOSITORY" \
-            --arg branch "$BRANCH" \
-            --arg sha "$COMMIT_SHA" \
-            --arg result "$RESULT" \
-            --arg workflow "$WORKFLOW" \
-            --arg run_url "$RUN_URL" \
-            --arg commit_url "$COMMIT_URL" \
-            --arg success_title "$SUCCESS_TITLE" \
-            --arg failure_title "$FAILURE_TITLE" \
-            --arg success_description "$SUCCESS_DESCRIPTION" \
-            --arg failure_description "$FAILURE_DESCRIPTION" \
-            '{
-              username: "CI",
-              embeds: [{
-                title: (if $result == "success" then "✅ " + $success_title else "❌ " + $failure_title end),
-                description: ((if $result == "success" then $success_description else $failure_description end) + "\n\n[View workflow run](" + $run_url + ")"),
-                color: (if $result == "success" then 5763719 else 15548997 end),
-                fields: [
-                  {name: "Source", value: "GitHub Actions", inline: true},
-                  {name: "Status", value: (if $result == "success" then "Passed" else "Failed" end), inline: true},
-                  {name: "Branch", value: ("`" + $branch + "`"), inline: true},
-                  {name: "Commit", value: ("[`" + $sha[0:7] + "`](" + $commit_url + ")"), inline: true}
-                ],
-                footer: {text: ($repository + " · " + $workflow)}
-              }]
-            }')
-
-          curl --fail-with-body --silent --show-error \
-            --header "Content-Type: application/json" \
-            --data "$payload" \
-            "$DISCORD_WEBHOOK_URL"

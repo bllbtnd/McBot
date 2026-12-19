@@ -1,0 +1,88 @@
+name: Discord CI Notifications
+
+on:
+  workflow_run:
+    workflows:
+      - Rust CI
+      - Docker Image CI
+    types:
+      - completed
+
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Send workflow result to Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          REPOSITORY: ${{ github.event.workflow_run.repository.full_name }}
+          BRANCH: ${{ github.event.workflow_run.head_branch || github.event.workflow_run.pull_requests[0].head.ref || 'unknown branch' }}
+          COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+          RESULT: ${{ github.event.workflow_run.conclusion }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "::error::Set the DISCORD_WEBHOOK_URL repository secret."
+            exit 1
+          fi
+
+          payload=$(jq -n \
+            --arg repository "$REPOSITORY" \
+            --arg branch "$BRANCH" \
+            --arg sha "$COMMIT_SHA" \
+            --arg result "$RESULT" \
+            --arg event "$EVENT" \
+            --arg workflow "$WORKFLOW" \
+            --arg run_url "$RUN_URL" \
+            '{
+              username: "CI",
+              allowed_mentions: {parse: []},
+              embeds: [{
+                title: (
+                  (if $result == "success" then "✅"
+                   elif $result == "failure" then "❌"
+                   elif $result == "cancelled" then "⏹️"
+                   else "⚠️"
+                   end)
+                  + " " + $workflow + " · "
+                  + (if $result == "success" then "passed"
+                     elif $result == "failure" then "failed"
+                     elif $result == "cancelled" then "cancelled"
+                     else $result
+                     end)
+                ),
+                description: (
+                  "**Branch:** `" + $branch + "`\n\n"
+                  + (if $result == "success" then "The workflow completed successfully."
+                   elif $result == "failure" then "The workflow failed. Open the run for details."
+                   elif $result == "cancelled" then "The workflow was cancelled."
+                   else "The workflow finished with status: " + $result + "."
+                   end)
+                  + "\n\n[View workflow run](" + $run_url + ")"
+                ),
+                color: (
+                  if $result == "success" then 5763719
+                  elif $result == "failure" or $result == "timed_out" then 15548997
+                  elif $result == "cancelled" then 9807270
+                  else 16776960
+                  end
+                ),
+                fields: [
+                  {name: "Source", value: "GitHub Actions", inline: true},
+                  {name: "Status", value: ($result | ascii_upcase), inline: true},
+                  {name: "Event", value: (if $event == "pull_request" then "Pull request" else "Push" end), inline: true},
+                  {name: "Commit", value: ("`" + $sha[0:7] + "`"), inline: true}
+                ],
+                footer: {text: ($repository + " · " + $workflow)}
+              }]
+            }')
+
+          curl --fail-with-body --silent --show-error \
+            --header "Content-Type: application/json" \
+            --data "$payload" \
+            "$DISCORD_WEBHOOK_URL"
