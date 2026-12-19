@@ -1,4 +1,8 @@
-use crate::{Error, bot::Context, trigger_app::format_status_message};
+use crate::{
+    Error,
+    bot::{Context, check_bot_channel},
+    trigger_app::format_status_message,
+};
 use poise::serenity_prelude::StatusCode;
 
 #[poise::command(
@@ -6,7 +10,9 @@ use poise::serenity_prelude::StatusCode;
     description_localized("en-US", "Show live Minecraft server status")
 )]
 pub async fn status(ctx: Context<'_>) -> Result<(), Error> {
-    ctx.defer().await?;
+    if !check_bot_channel(&ctx).await? {
+        return Ok(());
+    }
 
     let reply = match ctx.data().trigger_app.status().await {
         Ok(reply) => reply,

@@ -18,13 +18,15 @@ Set these environment variables before starting the bot:
 - `DISCORD_TOKEN`: the bot token from the Discord Developer Portal.
 - `TRIGGER_APP_URL`: the base URL of the trigger app.
 - `TRIGGER_API_KEY`: the API key used to authenticate with the trigger app.
-- `GENERAL_CHANNEL_ID`: the Discord channel ID where redeploy notices are posted.
+- `BOT_CHANNEL_ID`: the only Discord channel where the bot accepts slash commands.
 - `GUILD_ID` (optional): registers commands in one Discord server while testing. If omitted, commands are registered globally.
 
 Keep tokens and API keys private. Do not commit them to the repository.
 
 ## Locations
 
+Use slash commands in the channel configured by `BOT_CHANNEL_ID`. If a command is run elsewhere, the bot privately points the user to the configured channel. All command responses are private to the person who ran the command.
+
 Use `/add-location` to save a location and `/locations` to view saved locations privately.
-All `/add-location` fields are required. Names are trimmed, repeated spaces are collapsed, and words are title-cased. Coordinates must be whole numbers and are always shown as X, Y, Z. The dimension must be `overworld`, `nether`, or `end`.
+All `/add-location` fields are required. Names are trimmed, repeated spaces are collapsed, and words are title-cased. Names are unique after normalization, so the same location cannot be added twice. Coordinates must be whole numbers and are always shown as X, Y, Z. The dimension must be `overworld`, `nether`, or `end`.
 Locations are stored in `data/locations.json`. When running the Docker image, mount a persistent folder at `/app/data` (for example, `-v ./data:/app/data`) so the file survives container replacement.

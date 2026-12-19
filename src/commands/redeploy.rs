@@ -1,6 +1,6 @@
 use crate::{
     Error,
-    bot::Context,
+    bot::{Context, check_bot_channel},
     trigger_app::{ApiReply, format_status_message},
 };
 use poise::serenity_prelude::StatusCode;
@@ -10,7 +10,9 @@ use poise::serenity_prelude::StatusCode;
     description_localized("en-US", "Ask the trigger app to redeploy the Minecraft server")
 )]
 pub async fn redeploy(ctx: Context<'_>) -> Result<(), Error> {
-    ctx.defer().await?;
+    if !check_bot_channel(&ctx).await? {
+        return Ok(());
+    }
 
     let data = ctx.data();
     let reply = match data.trigger_app.redeploy().await {
@@ -24,9 +26,6 @@ pub async fn redeploy(ctx: Context<'_>) -> Result<(), Error> {
 
     match reply.status {
         StatusCode::ACCEPTED => {
-            ctx.say(format!("Redeploy queued: {}", reply.message))
-                .await?;
-
             let status_note = match data.trigger_app.status().await {
                 Ok(ApiReply {
                     status: StatusCode::OK,
@@ -37,16 +36,11 @@ pub async fn redeploy(ctx: Context<'_>) -> Result<(), Error> {
                 Err(error) => format!("Status check failed: {error}"),
             };
 
-            if let Err(error) = data
-                .general_channel_id
-                .say(
-                    ctx.serenity_context(),
-                    format!("Redeploy triggered - {status_note}"),
-                )
-                .await
-            {
-                eprintln!("Failed to announce redeploy in the general channel: {error}");
-            }
+            ctx.say(format!(
+                "Redeploy queued: {}\n\n{status_note}",
+                reply.message
+            ))
+            .await?;
         }
         StatusCode::CONFLICT => {
             ctx.say(format!("Skipped: {}", reply.message)).await?;

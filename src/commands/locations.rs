@@ -1,7 +1,7 @@
 use crate::{
     Error,
-    bot::Context,
-    location_store::{Dimension, Location},
+    bot::{Context, check_bot_channel},
+    location_store::{Dimension, Location, normalize_location_name},
 };
 use std::str::FromStr;
 
@@ -18,9 +18,11 @@ pub async fn add_location(
     #[description = "Required whole-number Z coordinate"] z: i32,
     #[description = "overworld, nether, or end"] dimension: String,
 ) -> Result<(), Error> {
-    ctx.defer_ephemeral().await?;
+    if !check_bot_channel(&ctx).await? {
+        return Ok(());
+    }
 
-    let name = normalize_name(&name);
+    let name = normalize_location_name(&name);
     if name.is_empty() {
         ctx.say("Please give the location a name.").await?;
         return Ok(());
@@ -66,28 +68,14 @@ pub async fn add_location(
     Ok(())
 }
 
-fn normalize_name(name: &str) -> String {
-    name.split_whitespace()
-        .map(|word| {
-            let mut characters = word.chars();
-            let Some(first_character) = characters.next() else {
-                return String::new();
-            };
-
-            let mut normalized = first_character.to_uppercase().collect::<String>();
-            normalized.push_str(&characters.as_str().to_lowercase());
-            normalized
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 #[poise::command(
     slash_command,
     description_localized("en-US", "Show saved Minecraft locations privately")
 )]
 pub async fn locations(ctx: Context<'_>) -> Result<(), Error> {
-    ctx.defer_ephemeral().await?;
+    if !check_bot_channel(&ctx).await? {
+        return Ok(());
+    }
 
     let locations = ctx.data().locations.list().await;
     if locations.is_empty() {
@@ -112,15 +100,4 @@ pub async fn locations(ctx: Context<'_>) -> Result<(), Error> {
 
     ctx.say(message).await?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::normalize_name;
-
-    #[test]
-    fn location_names_are_trimmed_collapsed_and_title_cased() {
-        assert_eq!(normalize_name("  main   BASE "), "Main Base");
-        assert_eq!(normalize_name("   "), "");
-    }
 }

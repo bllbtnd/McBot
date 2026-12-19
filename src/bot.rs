@@ -6,17 +6,30 @@ use std::sync::Arc;
 
 pub struct BotData {
     pub trigger_app: TriggerApp,
-    pub general_channel_id: serenity::ChannelId,
+    pub bot_channel_id: serenity::ChannelId,
     pub locations: LocationStore,
 }
 
 pub type Context<'a> = poise::Context<'a, Arc<BotData>, Error>;
 
+pub async fn check_bot_channel(ctx: &Context<'_>) -> Result<bool, Error> {
+    ctx.defer_ephemeral().await?;
+
+    let bot_channel_id = ctx.data().bot_channel_id;
+    if ctx.channel_id() != bot_channel_id {
+        ctx.say(format!("Please use <#{bot_channel_id}> for bot commands."))
+            .await?;
+        return Ok(false);
+    }
+
+    Ok(true)
+}
+
 pub async fn run(config: Config) -> Result<(), Error> {
     let locations = LocationStore::load("data/locations.json").await?;
     let bot_data = Arc::new(BotData {
         trigger_app: TriggerApp::new(config.trigger_app_url, config.trigger_api_key),
-        general_channel_id: serenity::ChannelId::new(config.general_channel_id),
+        bot_channel_id: serenity::ChannelId::new(config.bot_channel_id),
         locations,
     });
 
