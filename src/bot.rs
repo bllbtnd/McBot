@@ -2,7 +2,7 @@ use crate::{
     Error, commands, config::Config, location_store::LocationStore, trigger_app::TriggerApp,
 };
 use poise::serenity_prelude as serenity;
-use serenity::builder::{CreateEmbed, CreateEmbedFooter, EditMessage};
+use serenity::builder::{CreateEmbed, CreateEmbedFooter, CreateMessage, EditMessage};
 use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -121,28 +121,17 @@ fn build_command_guide(
     embed
 }
 
-async fn update_command_guide(
+async fn publish_or_update_command_guide(
     ctx: &serenity::Context,
     bot_channel_id: serenity::ChannelId,
-    message_id: u64,
+    message_id: Option<u64>,
     bot_user_id: serenity::UserId,
     bot_name: &str,
     avatar_url: &str,
     started_at: u64,
     command_scope: &str,
     commands: &[poise::Command<Arc<BotData>, Error>],
-) -> Result<(), Error> {
-    let mut message = bot_channel_id
-        .message(ctx, serenity::MessageId::new(message_id))
-        .await?;
-    if message.author.id != bot_user_id {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            "BOT_INFO_MESSAGE_ID must identify a message authored by this bot",
-        )
-        .into());
-    }
-
+) -> Result<(serenity::MessageId, bool), Error> {
     let guide = build_command_guide(
         commands,
         bot_channel_id,
@@ -152,11 +141,31 @@ async fn update_command_guide(
         started_at,
         command_scope,
     );
-    message
-        .edit(ctx, EditMessage::new().content("").embed(guide))
-        .await?;
+    match message_id {
+        Some(message_id) => {
+            let mut message = bot_channel_id
+                .message(ctx, serenity::MessageId::new(message_id))
+                .await?;
+            if message.author.id != bot_user_id {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "BOT_INFO_MESSAGE_ID must identify a message authored by this bot",
+                )
+                .into());
+            }
 
-    Ok(())
+            message
+                .edit(ctx, EditMessage::new().content("").embed(guide))
+                .await?;
+            Ok((message.id, false))
+        }
+        None => {
+            let message = bot_channel_id
+                .send_message(ctx, CreateMessage::new().embed(guide))
+                .await?;
+            Ok((message.id, true))
+        }
+    }
 }
 
 pub async fn run(config: Config) -> Result<(), Error> {
@@ -216,7 +225,7 @@ pub async fn run(config: Config) -> Result<(), Error> {
                 } else {
                     "Global"
                 };
-                update_command_guide(
+                let (guide_message_id, created) = publish_or_update_command_guide(
                     ctx,
                     bot_data.bot_channel_id,
                     bot_info_message_id,
@@ -228,10 +237,18 @@ pub async fn run(config: Config) -> Result<(), Error> {
                     registered_commands,
                 )
                 .await?;
-                println!(
-                    "Connected as {bot_name}; registered {} commands and updated the command guide",
-                    registered_commands.len()
-                );
+                if created {
+                    println!(
+                        "Connected as {bot_name}; registered {} commands and created the command guide. Pin message {} and set BOT_INFO_MESSAGE_ID to this ID for future updates.",
+                        registered_commands.len(),
+                        guide_message_id
+                    );
+                } else {
+                    println!(
+                        "Connected as {bot_name}; registered {} commands and updated the command guide",
+                        registered_commands.len()
+                    );
+                }
 
                 Ok(bot_data)
             })
