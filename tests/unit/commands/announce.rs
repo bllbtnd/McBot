@@ -1,5 +1,5 @@
 use super::{
-    AnnouncementColor, MinecraftDelivery, announcement_embed, delivery_summary, normalize_message,
+    AnnouncementColor, MinecraftDelivery, announcement_embed, delivery_receipt, normalize_message,
     normalize_username,
 };
 
@@ -37,53 +37,60 @@ mod text_cleanup {
 
 mod delivery_feedback {
     use super::super::minecraft_delivery_result;
-    use super::{MinecraftDelivery, delivery_summary};
+    use super::{MinecraftDelivery, delivery_receipt};
     use crate::trigger_app::ApiReply;
     use poise::serenity_prelude::StatusCode;
 
     #[test]
-    fn offline_server_reports_that_only_discord_received_the_announcement() {
-        assert_eq!(
-            delivery_summary(None, MinecraftDelivery::Offline),
-            "Your announcement was posted to Discord only; the Minecraft server is offline."
-        );
+    fn preview_is_private_and_terminal_replies_remove_controls() {
+        use super::super::{closed_reply, preview};
+        use poise::serenity_prelude::ChannelId;
+        let draft = preview("Alex", "Hello", None, ChannelId::new(42));
+        assert_eq!(draft.ephemeral, Some(true));
+        let embed = serde_json::to_value(&draft.embeds[0]).unwrap();
+        assert_eq!(embed["description"], "Hello");
+        assert_eq!(embed["fields"][0]["value"], "<#42> · Minecraft chat");
+        let row = serde_json::to_value(&draft.components.unwrap()[0]).unwrap();
+        for (i, id) in ["announce_send", "announce_edit", "announce_cancel"]
+            .iter()
+            .enumerate()
+        {
+            assert_eq!(row["components"][i]["custom_id"], *id);
+        }
+        let receipt = closed_reply(delivery_receipt(true, MinecraftDelivery::Sent));
+        assert_eq!(receipt.ephemeral, Some(true));
+        assert!(receipt.components.unwrap().is_empty());
     }
 
     #[test]
-    fn unavailable_rcon_reports_that_only_discord_received_the_announcement() {
-        assert_eq!(
-            delivery_summary(None, MinecraftDelivery::RconUnavailable),
-            "Your announcement was posted to Discord only; Minecraft RCON is unavailable."
-        );
-    }
-
-    #[test]
-    fn reports_all_delivery_outcomes_when_discord_also_fails() {
-        let discord_error = "missing permission";
-        let outcomes = [
-            (
-                MinecraftDelivery::Sent,
-                "Your announcement was sent to Minecraft, but could not be posted to the Discord announcements channel: missing permission.",
-            ),
-            (
-                MinecraftDelivery::Offline,
-                "The Minecraft server is offline, and the announcement could not be posted to the Discord announcements channel: missing permission.",
-            ),
-            (
-                MinecraftDelivery::RconUnavailable,
-                "Minecraft RCON is unavailable, and the announcement could not be posted to the Discord announcements channel: missing permission.",
-            ),
-            (
-                MinecraftDelivery::Failed("bad request".to_string()),
-                "The announcement could not be posted to the Discord announcements channel (missing permission) or sent to Minecraft (bad request).",
-            ),
-        ];
-
-        for (outcome, expected) in outcomes {
-            assert_eq!(
-                delivery_summary(Some(discord_error.to_string()), outcome),
-                expected
-            );
+    fn receipt_tracks_both_destinations_and_omits_internal_errors() {
+        for discord_ok in [true, false] {
+            for (minecraft, expected) in [
+                (MinecraftDelivery::Sent, "Sent"),
+                (MinecraftDelivery::Offline, "Skipped · Server offline"),
+                (
+                    MinecraftDelivery::RconUnavailable,
+                    "Unavailable · RCON disconnected",
+                ),
+                (
+                    MinecraftDelivery::Failed("internal error".to_owned()),
+                    "Delivery failed",
+                ),
+            ] {
+                let embed = serde_json::to_value(delivery_receipt(discord_ok, minecraft)).unwrap();
+                assert_eq!(
+                    embed["fields"][0]["value"],
+                    if discord_ok { "Posted" } else { "Post failed" }
+                );
+                assert_eq!(embed["fields"][1]["value"], expected);
+                assert!(!embed.to_string().contains("internal error"));
+                let title = match (discord_ok, expected == "Sent") {
+                    (true, true) => "Announcement sent",
+                    (false, false) => "Delivery failed",
+                    _ => "Partially delivered",
+                };
+                assert_eq!(embed["title"], title);
+            }
         }
     }
 
@@ -94,7 +101,7 @@ mod delivery_feedback {
                 StatusCode::OK,
                 Some(serde_json::json!({"ok": true})),
                 "reason",
-                "Your announcement was posted to Discord and sent to Minecraft.",
+                "sent",
             ),
             (
                 StatusCode::OK,
@@ -114,12 +121,7 @@ mod delivery_feedback {
                 "ignored",
                 "check TRIGGER_API_KEY",
             ),
-            (
-                StatusCode::CONFLICT,
-                None,
-                "ignored",
-                "Minecraft server is offline",
-            ),
+            (StatusCode::CONFLICT, None, "ignored", "offline"),
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 None,
@@ -130,7 +132,7 @@ mod delivery_feedback {
                 StatusCode::SERVICE_UNAVAILABLE,
                 None,
                 "ignored",
-                "Minecraft RCON is unavailable",
+                "RCON unavailable",
             ),
             (
                 StatusCode::IM_A_TEAPOT,
@@ -146,7 +148,12 @@ mod delivery_feedback {
                 data,
                 message: message.to_string(),
             };
-            let response = delivery_summary(None, minecraft_delivery_result(reply));
+            let response = match minecraft_delivery_result(reply) {
+                MinecraftDelivery::Sent => "sent".to_string(),
+                MinecraftDelivery::Offline => "offline".to_string(),
+                MinecraftDelivery::RconUnavailable => "RCON unavailable".to_string(),
+                MinecraftDelivery::Failed(error) => error,
+            };
             assert!(
                 response.contains(expected_part),
                 "response {response:?} did not contain {expected_part:?}"
