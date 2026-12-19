@@ -19,9 +19,11 @@ Set these environment variables before starting the bot:
 - `TRIGGER_APP_URL`: the base URL of the trigger app.
 - `TRIGGER_API_KEY`: the API key used to authenticate with the trigger app.
 - `BOT_CHANNEL_ID`: the only Discord channel where the bot accepts slash commands.
+- `BOT_INFO_MESSAGE_ID`: the ID of the bot-authored message in `BOT_CHANNEL_ID` that contains the command guide.
 - `GUILD_ID` (optional): registers commands in one Discord server while testing. If omitted, commands are registered globally.
 
 Keep tokens and API keys private. Do not commit them to the repository.
+The bot updates the command-guide message on startup with its restart time, online status, version, command scope, avatar, and current slash-command instructions. It must be a message authored by the bot, not by a human account.
 
 ## Locations
 

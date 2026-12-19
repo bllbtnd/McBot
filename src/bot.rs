@@ -2,7 +2,11 @@ use crate::{
     Error, commands, config::Config, location_store::LocationStore, trigger_app::TriggerApp,
 };
 use poise::serenity_prelude as serenity;
-use std::sync::Arc;
+use serenity::builder::{CreateEmbed, CreateEmbedFooter, EditMessage};
+use std::{
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 pub struct BotData {
     pub trigger_app: TriggerApp,
@@ -25,11 +29,143 @@ pub async fn check_bot_channel(ctx: &Context<'_>) -> Result<bool, Error> {
     Ok(true)
 }
 
+fn build_command_guide(
+    commands: &[poise::Command<Arc<BotData>, Error>],
+    bot_channel_id: serenity::ChannelId,
+    bot_name: &str,
+    bot_user_id: serenity::UserId,
+    avatar_url: &str,
+    started_at: u64,
+    command_scope: &str,
+) -> CreateEmbed {
+    let slash_command_count = commands
+        .iter()
+        .filter(|command| command.slash_action.is_some())
+        .count();
+    let mut embed = CreateEmbed::new()
+        .title("⛏️ Minecraft Server Bot | Command Guide")
+        .description(format!(
+            "Run these slash commands in <#{bot_channel_id}>. Replies are private and visible only to you.\n\n\
+             🟢 **Online** · Restarted <t:{started_at}:F> (<t:{started_at}:R>)."
+        ))
+        .color(serenity::Colour::from_rgb(69, 130, 91))
+        .thumbnail(avatar_url)
+        .field(
+            "Bot",
+            format!("**{bot_name}** · <@{bot_user_id}>\nID: `{bot_user_id}`"),
+            true,
+        )
+        .field(
+            "Runtime",
+            format!(
+                "Version: `v{}`\nCommand scope: **{command_scope}**\nSlash commands: **{slash_command_count}**",
+                env!("CARGO_PKG_VERSION")
+            ),
+            true,
+        )
+        .footer(CreateEmbedFooter::new(
+            "This guide refreshes automatically when the bot starts.",
+        ));
+
+    for command in commands
+        .iter()
+        .filter(|command| command.slash_action.is_some())
+    {
+        let description = command
+            .description
+            .as_deref()
+            .or_else(|| {
+                command
+                    .description_localizations
+                    .get("en-US")
+                    .map(String::as_str)
+            })
+            .unwrap_or("No description provided.");
+        let arguments = command
+            .parameters
+            .iter()
+            .map(|parameter| {
+                if parameter.required {
+                    format!("<{}>", parameter.name)
+                } else {
+                    format!("[{}]", parameter.name)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let usage = if arguments.is_empty() {
+            format!("`/{}`", command.name)
+        } else {
+            format!("`/{} {arguments}`", command.name)
+        };
+        let parameter_help = command
+            .parameters
+            .iter()
+            .filter_map(|parameter| {
+                parameter
+                    .description
+                    .as_deref()
+                    .map(|description| format!("**{}:** {description}", parameter.name))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let details = if parameter_help.is_empty() {
+            format!("{description}\n{usage}")
+        } else {
+            format!("{description}\n{usage}\n{parameter_help}")
+        };
+
+        embed = embed.field(format!("/{}", command.name), details, false);
+    }
+
+    embed
+}
+
+async fn update_command_guide(
+    ctx: &serenity::Context,
+    bot_channel_id: serenity::ChannelId,
+    message_id: u64,
+    bot_user_id: serenity::UserId,
+    bot_name: &str,
+    avatar_url: &str,
+    started_at: u64,
+    command_scope: &str,
+    commands: &[poise::Command<Arc<BotData>, Error>],
+) -> Result<(), Error> {
+    let mut message = bot_channel_id
+        .message(ctx, serenity::MessageId::new(message_id))
+        .await?;
+    if message.author.id != bot_user_id {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "BOT_INFO_MESSAGE_ID must identify a message authored by this bot",
+        )
+        .into());
+    }
+
+    let guide = build_command_guide(
+        commands,
+        bot_channel_id,
+        bot_name,
+        bot_user_id,
+        avatar_url,
+        started_at,
+        command_scope,
+    );
+    message
+        .edit(ctx, EditMessage::new().content("").embed(guide))
+        .await?;
+
+    Ok(())
+}
+
 pub async fn run(config: Config) -> Result<(), Error> {
     let locations = LocationStore::load("data/locations.json").await?;
+    let bot_channel_id = serenity::ChannelId::new(config.bot_channel_id);
+    let bot_info_message_id = config.bot_info_message_id;
     let bot_data = Arc::new(BotData {
         trigger_app: TriggerApp::new(config.trigger_app_url, config.trigger_api_key),
-        bot_channel_id: serenity::ChannelId::new(config.bot_channel_id),
+        bot_channel_id,
         locations,
     });
 
@@ -49,6 +185,8 @@ pub async fn run(config: Config) -> Result<(), Error> {
             let bot_data = Arc::clone(&bot_data);
             let guild_id = guild_id_override;
             let bot_name = ready.user.name.clone();
+            let bot_user_id = ready.user.id;
+            let avatar_url = ready.user.face();
 
             Box::pin(async move {
                 let registered_commands = &framework.options().commands;
@@ -71,13 +209,29 @@ pub async fn run(config: Config) -> Result<(), Error> {
                     None => poise::builtins::register_globally(ctx, registered_commands).await,
                 };
 
-                match registration {
-                    Ok(_) => println!(
-                        "Connected as {bot_name}; registered {} commands",
-                        registered_commands.len()
-                    ),
-                    Err(error) => eprintln!("Command registration failed: {error}"),
-                }
+                registration?;
+                let started_at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+                let command_scope = if guild_id.is_some() {
+                    "This server"
+                } else {
+                    "Global"
+                };
+                update_command_guide(
+                    ctx,
+                    bot_data.bot_channel_id,
+                    bot_info_message_id,
+                    bot_user_id,
+                    &bot_name,
+                    &avatar_url,
+                    started_at,
+                    command_scope,
+                    registered_commands,
+                )
+                .await?;
+                println!(
+                    "Connected as {bot_name}; registered {} commands and updated the command guide",
+                    registered_commands.len()
+                );
 
                 Ok(bot_data)
             })
