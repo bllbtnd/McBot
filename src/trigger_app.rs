@@ -18,9 +18,9 @@ pub struct ApiReply<T> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerStatus {
-    online: bool,
-    latency_ms: Option<u64>,
-    players: Vec<String>,
+    pub online: bool,
+    pub latency_ms: Option<u64>,
+    pub players: Vec<String>,
 }
 
 #[derive(Serialize)]

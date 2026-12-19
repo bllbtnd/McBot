@@ -3,9 +3,13 @@ use crate::{
     bot::{Context, check_bot_channel},
 };
 use poise::serenity_prelude::{
-    self as serenity, StatusCode,
+    self as serenity, ButtonStyle, ComponentInteractionCollector, CreateActionRow, CreateButton,
+    CreateEmbedFooter, CreateInteractionResponse, CreateInteractionResponseMessage,
+    ModalInteractionCollector, StatusCode,
     builder::{CreateEmbed, CreateEmbedAuthor, CreateMessage},
 };
+use poise::{CreateReply, Modal};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, poise::ChoiceParameter)]
 enum AnnouncementColor {
@@ -46,7 +50,7 @@ impl AnnouncementColor {
 
 #[poise::command(
     slash_command,
-    description_localized("en-US", "Post an announcement to Discord and Minecraft")
+    description_localized("en-US", "Preview and send an announcement to Discord and Minecraft")
 )]
 pub async fn announce(
     ctx: Context<'_>,
@@ -73,6 +77,66 @@ pub async fn announce(
             .await?;
         return Ok(());
     }
+
+    let channel = ctx.data().announcements_channel_id;
+    let draft = |text: &str| preview(&username, text, color, channel);
+    let mut message = message;
+    let reply = ctx.send(draft(&message)).await?;
+    let id = reply.message().await?.id;
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let discord = ctx.serenity_context();
+    let mut modal_id: Option<String> = None;
+
+    // Closing a modal emits no event. Keep listening for the original buttons too.
+    let cancelled = loop {
+        let buttons = ComponentInteractionCollector::new(&discord.shard)
+            .author_id(ctx.author().id)
+            .message_id(id);
+        let edits = ModalInteractionCollector::new(&discord.shard)
+            .author_id(ctx.author().id)
+            .custom_ids(modal_id.clone().into_iter().collect());
+        tokio::select! {
+            _ = tokio::time::sleep_until(deadline.into()) => break Some("Preview expired"),
+            Some(click) = buttons.next() => {
+                if click.data.custom_id == "announce_edit" {
+                    let key = click.id.to_string();
+                    let form = EditAnnouncement { message: message.clone() };
+                    click.create_response(discord, EditAnnouncement::create(Some(form), key.clone())).await?;
+                    modal_id = Some(key);
+                    continue;
+                }
+                click.create_response(discord, CreateInteractionResponse::Acknowledge).await?;
+                if click.data.custom_id == "announce_send" {
+                    break None;
+                }
+                break Some("Announcement cancelled");
+            }
+            Some(edit) = edits.next(), if modal_id.is_some() => {
+                modal_id = None;
+                let edited = normalize_message(&EditAnnouncement::parse(edit.data.clone())?.message);
+                if !(1..=256).contains(&edited.chars().count()) {
+                    // Keep the previous draft and preview open; only reject this edit.
+                    let warning = CreateInteractionResponseMessage::new()
+                        .ephemeral(true)
+                        .content("Edit ignored · The message must be 1–256 characters after cleanup. Your previous draft is unchanged.");
+                    edit.create_response(discord, CreateInteractionResponse::Message(warning)).await?;
+                    continue;
+                }
+                edit.create_response(discord, CreateInteractionResponse::Acknowledge).await?;
+                message = edited;
+                reply.edit(ctx, draft(&message)).await?;
+            }
+        }
+    };
+    if let Some(reason) = cancelled {
+        let notice = CreateEmbed::new()
+            .title(reason)
+            .description("Nothing was sent.");
+        reply.edit(ctx, closed_reply(notice)).await?;
+        return Ok(());
+    }
+    let progress = CreateEmbed::new().title("Sending announcement…");
+    reply.edit(ctx, closed_reply(progress)).await?;
 
     let embed = announcement_embed(&username, &message, color);
     let discord_error = ctx
@@ -101,8 +165,8 @@ pub async fn announce(
         Err(error) => MinecraftDelivery::Failed(format!("could not reach trigger app: {error}")),
     };
 
-    ctx.say(delivery_summary(discord_error, minecraft_result))
-        .await?;
+    let receipt = delivery_receipt(discord_error.is_none(), minecraft_result);
+    reply.edit(ctx, closed_reply(receipt)).await?;
 
     Ok(())
 }
@@ -157,35 +221,79 @@ fn minecraft_delivery_result(
     }
 }
 
-fn delivery_summary(discord_error: Option<String>, minecraft: MinecraftDelivery) -> String {
-    match (discord_error, minecraft) {
-        (None, MinecraftDelivery::Sent) => {
-            "Your announcement was posted to Discord and sent to Minecraft.".to_string()
+#[derive(poise::Modal)]
+#[name = "Edit announcement"]
+struct EditAnnouncement {
+    #[name = "Message"]
+    #[max_length = 256]
+    #[paragraph]
+    message: String,
+}
+
+fn preview(
+    username: &str,
+    message: &str,
+    color: Option<AnnouncementColor>,
+    channel: serenity::ChannelId,
+) -> CreateReply {
+    let embed = announcement_embed(username, message, color)
+        .title("Announcement preview")
+        .field(
+            "Destinations",
+            format!("<#{channel}> · Minecraft chat"),
+            false,
+        )
+        .footer(CreateEmbedFooter::new(
+            "Expires after 3 minutes · Discord still receives the post if Minecraft is offline",
+        ));
+    CreateReply::default()
+        .ephemeral(true)
+        .embed(embed)
+        .components(vec![CreateActionRow::Buttons(vec![
+            CreateButton::new("announce_send")
+                .label("Send to both")
+                .style(ButtonStyle::Primary),
+            CreateButton::new("announce_edit")
+                .label("Edit")
+                .style(ButtonStyle::Secondary),
+            CreateButton::new("announce_cancel")
+                .label("Cancel")
+                .style(ButtonStyle::Secondary),
+        ])])
+}
+
+fn closed_reply(embed: CreateEmbed) -> CreateReply {
+    CreateReply::default()
+        .ephemeral(true)
+        .embed(embed)
+        .components(vec![])
+}
+
+fn delivery_receipt(discord_ok: bool, minecraft: MinecraftDelivery) -> CreateEmbed {
+    let minecraft_ok = matches!(minecraft, MinecraftDelivery::Sent);
+    let (title, color) = match (discord_ok, minecraft_ok) {
+        (true, true) => ("Announcement sent", 0x50cc89),
+        (false, false) => ("Delivery failed", 0xee6268),
+        _ => ("Partially delivered", 0xf4af49),
+    };
+    let result = match minecraft {
+        MinecraftDelivery::Sent => "Sent",
+        MinecraftDelivery::Offline => "Skipped · Server offline",
+        MinecraftDelivery::RconUnavailable => "Unavailable · RCON disconnected",
+        MinecraftDelivery::Failed(error) => {
+            eprintln!("Minecraft announcement failed: {error}");
+            "Delivery failed"
         }
-        (None, MinecraftDelivery::Offline) => {
-            "Your announcement was posted to Discord only; the Minecraft server is offline."
-                .to_string()
-        }
-        (None, MinecraftDelivery::RconUnavailable) => {
-            "Your announcement was posted to Discord only; Minecraft RCON is unavailable."
-                .to_string()
-        }
-        (None, MinecraftDelivery::Failed(error)) => {
-            format!("Your announcement was posted to Discord, but not to Minecraft: {error}.")
-        }
-        (Some(discord_error), MinecraftDelivery::Sent) => format!(
-            "Your announcement was sent to Minecraft, but could not be posted to the Discord announcements channel: {discord_error}."
-        ),
-        (Some(discord_error), MinecraftDelivery::Offline) => format!(
-            "The Minecraft server is offline, and the announcement could not be posted to the Discord announcements channel: {discord_error}."
-        ),
-        (Some(discord_error), MinecraftDelivery::RconUnavailable) => format!(
-            "Minecraft RCON is unavailable, and the announcement could not be posted to the Discord announcements channel: {discord_error}."
-        ),
-        (Some(discord_error), MinecraftDelivery::Failed(minecraft_error)) => format!(
-            "The announcement could not be posted to the Discord announcements channel ({discord_error}) or sent to Minecraft ({minecraft_error})."
-        ),
-    }
+    };
+    CreateEmbed::new()
+        .title(title)
+        .color(serenity::Colour::new(color))
+        .field(
+            "Discord",
+            if discord_ok { "Posted" } else { "Post failed" },
+            true,
+        )
+        .field("Minecraft", result, true)
 }
 
 fn normalize_username(username: &str) -> String {

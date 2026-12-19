@@ -33,6 +33,10 @@ Keep tokens and API keys private. Do not commit them to the repository.
 Set `ANNOUNCEMENTS_CHANNEL_ID` in Railway to the Discord channel ID. The bot needs permission to view that channel, send messages, and embed links.
 The bot updates the command-guide message on startup with its restart time, online status, version, command scope, avatar, and current slash-command instructions. If `BOT_INFO_MESSAGE_ID` is not set, it creates a guide message and prints its ID in the startup log. Pin that message and set the ID as a secret for future updates. The bot can only edit messages authored by itself.
 
+## Server status
+
+Use `/status` for a private card with the last check time, player count, player names and latency. A dash means latency was unavailable. The card distinguishes a confirmed offline server from a failed check. **Refresh** updates the same card for five minutes. Run `/status` again after the button expires.
+
 ## Locations
 
 Use slash commands in the channel configured by `BOT_CHANNEL_ID`. If a command is run elsewhere, the bot privately points the user to the configured channel. All command responses are private to the person who ran the command.
@@ -43,4 +47,6 @@ Locations are stored in `data/locations.json`. When running the Docker image, mo
 
 ## Announcements
 
-Use `/announce` to send a message to players in Minecraft and post it in `ANNOUNCEMENTS_CHANNEL_ID`. The message is trimmed, control characters and newlines are replaced with spaces, and its cleaned length must be 1-256 characters. The optional color can be `gold`, `aqua`, `green`, `red`, `yellow`, `white`, or `gray`; the Discord embed uses the same color. Discord replies are private. If Minecraft is offline, the message still appears in Discord and the command tells you it was sent there only.
+Use `/announce` to preview a message privately. Choose **Edit** to revise it, **Cancel** to discard it or **Send to both** to post in `ANNOUNCEMENTS_CHANNEL_ID` and Minecraft chat. The preview expires after three minutes, including time spent editing. Only the original author can confirm. A private receipt shows each delivery result separately.
+
+The message is trimmed, control characters and newlines are replaced with spaces, and its cleaned length must be 1-256 characters. The optional color can be `gold`, `aqua`, `green`, `red`, `yellow`, `white`, or `gray`; the Discord embed uses the same color. Discord replies are private. If Minecraft is offline, the message still appears in Discord and the command tells you it was sent there only.
