@@ -265,3 +265,7 @@ pub async fn run(config: Config) -> Result<(), Error> {
     client.start().await?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/bot.rs"]
+mod tests;

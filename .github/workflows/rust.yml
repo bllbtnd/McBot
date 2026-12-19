@@ -63,8 +63,12 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Build
         run: cargo build --locked --verbose
-      - name: Run tests
-        run: cargo test --locked --verbose
+      - name: Install LLVM coverage tools
+        run: rustup component add llvm-tools-preview
+      - name: Install cargo-llvm-cov
+        run: cargo install cargo-llvm-cov --locked
+      - name: Run tests and check line coverage
+        run: cargo llvm-cov --locked --all-targets --fail-under-lines 50 -- --test-threads=1
 
   audit:
     name: Audit dependencies

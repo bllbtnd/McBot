@@ -11,10 +11,11 @@ A beginner-friendly Discord bot for checking and redeploying a Minecraft server 
 - `src/location_store.rs` loads and saves locations in a JSON file.
 - `src/trigger_app.rs` makes HTTP requests to the trigger app and formats server status.
 - Unit tests live under `tests/unit/`, grouped by the module they cover. Run them with `cargo test`.
+- To view a local coverage report, install the tools with `rustup component add llvm-tools-preview` and `cargo install cargo-llvm-cov --locked`, then run `cargo llvm-cov --all-targets --html`. Rust CI requires at least 50% line coverage.
 
 The Docker build runs all tests before compiling the release binary. If a test fails, the image build stops and deployment cannot proceed. On Railway, select the Dockerfile builder so deployment uses this test gate.
 
-The GitHub Actions Rust workflow runs formatting, Clippy, build, tests, and dependency security audits for pushes and pull requests on every branch. Each pull request must increase the package version in `Cargo.toml` compared with its base branch; a patch, minor, or major bump passes. Commit the matching `Cargo.lock` update as well. The Docker workflow runs for pull requests and every push to `master`, regardless of who pushes. A separate notification workflow sends a color-coded Discord embed for every completed Rust or Docker run, including pull requests and failures, using the `DISCORD_WEBHOOK_URL` repository secret. Add the webhook URL under **Settings → Secrets and variables → Actions**. The notification workflow uses run metadata only and does not check out pull-request code.
+The GitHub Actions Rust workflow runs formatting, Clippy, build, tests, a 50% minimum line-coverage check, and dependency security audits for pushes and pull requests on every branch. Each pull request must increase the package version in `Cargo.toml` compared with its base branch; a patch, minor, or major bump passes. Commit the matching `Cargo.lock` update as well. The Docker workflow runs for pull requests and every push to `master`, regardless of who pushes. A separate notification workflow sends a color-coded Discord embed for every completed Rust or Docker run, including pull requests and failures, using the `DISCORD_WEBHOOK_URL` repository secret. Add the webhook URL under **Settings → Secrets and variables → Actions**. The notification workflow uses run metadata only and does not check out pull-request code.
 
 ## Configuration
 
