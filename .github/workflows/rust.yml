@@ -11,6 +11,45 @@ permissions:
   contents: read
 
 jobs:
+  version-bump:
+    name: Require a version bump on pull requests
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compare package versions
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+
+          base_version=$(git show "${BASE_SHA}:Cargo.toml" | python3 -c 'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["package"]["version"])')
+          current_version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+
+          python3 - "$base_version" "$current_version" <<'PY'
+          import sys
+
+          def version_parts(version):
+              core_version = version.split("+", 1)[0].split("-", 1)[0]
+              parts = core_version.split(".")
+              if len(parts) != 3 or not all(part.isdigit() for part in parts):
+                  raise SystemExit(f"Expected a numeric major.minor.patch version, got {version!r}")
+              return tuple(int(part) for part in parts)
+
+          base_version, current_version = sys.argv[1:]
+          if version_parts(current_version) <= version_parts(base_version):
+              raise SystemExit(
+                  f"PR version bump required: Cargo.toml has {current_version}, "
+                  f"but the base branch has {base_version}. Increase the patch, "
+                  "minor, or major version."
+              )
+
+          print(f"Version bump found: {base_version} -> {current_version}")
+          PY
+
   build:
     runs-on: ubuntu-latest
 
@@ -26,3 +65,16 @@ jobs:
         run: cargo build --locked --verbose
       - name: Run tests
         run: cargo test --locked --verbose
+
+  audit:
+    name: Audit dependencies
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Check dependencies for security advisories
+        run: cargo audit
