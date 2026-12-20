@@ -7,6 +7,7 @@ pub struct TriggerApp {
     http: Client,
     base_url: String,
     api_key: String,
+    pub start_lock: tokio::sync::Mutex<()>,
 }
 
 pub struct ApiReply<T> {
@@ -35,6 +36,7 @@ impl TriggerApp {
     pub fn new(base_url: String, api_key: String) -> Self {
         Self {
             http: Client::new(),
+            start_lock: tokio::sync::Mutex::new(()),
             base_url,
             api_key,
         }
@@ -108,27 +110,6 @@ impl TriggerApp {
 
         Ok((status, body))
     }
-}
-
-pub fn format_status_message(status: &ServerStatus) -> String {
-    if !status.online {
-        return "Server is **offline**.".to_string();
-    }
-
-    let latency = status
-        .latency_ms
-        .map(|milliseconds| format!("{milliseconds}ms"))
-        .unwrap_or_else(|| "n/a".to_string());
-    let players = if status.players.is_empty() {
-        "none".to_string()
-    } else {
-        status.players.join(", ")
-    };
-
-    format!(
-        "Server is **online** ({latency}) - Players ({}): {players}",
-        status.players.len()
-    )
 }
 
 fn response_message(body: &serde_json::Value) -> String {

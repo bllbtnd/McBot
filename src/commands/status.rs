@@ -19,57 +19,81 @@ use std::time::Duration;
     description_localized("en-US", "Check server status, latency and who is playing")
 )]
 pub async fn status(ctx: Context<'_>) -> Result<(), Error> {
+    show_card(ctx, false).await
+}
+
+#[poise::command(
+    slash_command,
+    description_localized("en-US", "Start the Minecraft server if it is offline")
+)]
+pub async fn start(ctx: Context<'_>) -> Result<(), Error> {
+    show_card(ctx, true).await
+}
+
+struct Card {
+    embed: CreateEmbed,
+    can_start: bool,
+}
+
+async fn show_card(ctx: Context<'_>, request_start: bool) -> Result<(), Error> {
     if !check_bot_channel(&ctx).await? {
         return Ok(());
     }
 
     let app = &ctx.data().trigger_app;
-    let mut latest = check_status(app).await;
+    let mut latest = load_card(app, request_start).await;
     let reply = ctx
         .send(
             CreateReply::default()
                 .ephemeral(true)
-                .embed(latest.clone())
-                .components(refresh_row(false)),
+                .embed(latest.embed.clone())
+                .components(buttons(latest.can_start, false)),
         )
         .await?;
     let discord = ctx.serenity_context();
-    let mut refreshes = ComponentInteractionCollector::new(discord)
+    let mut clicks = ComponentInteractionCollector::new(discord)
         .author_id(ctx.author().id)
         .message_id(reply.message().await?.id)
-        .custom_ids(vec!["status:refresh".into()])
+        .custom_ids(vec!["status:refresh".into(), "status:start".into()])
         .timeout(Duration::from_secs(300))
         .stream();
 
-    while let Some(click) = refreshes.next().await {
+    while let Some(click) = clicks.next().await {
         // Acknowledge immediately and prevent repeated clicks during a slow check.
         click
             .create_response(
                 discord,
                 CreateInteractionResponse::UpdateMessage(
-                    CreateInteractionResponseMessage::new().components(refresh_row(true)),
+                    CreateInteractionResponseMessage::new()
+                        .components(buttons(latest.can_start, true)),
                 ),
             )
             .await?;
-        latest = check_status(app).await;
+        let start_requested = latest.can_start && click.data.custom_id == "status:start";
+        latest = load_card(app, start_requested).await;
         click
             .edit_response(
                 discord,
                 EditInteractionResponse::new()
-                    .embed(latest.clone())
-                    .components(refresh_row(false)),
+                    .embed(latest.embed.clone())
+                    .components(buttons(latest.can_start, false)),
             )
             .await?;
     }
 
     reply
-        .edit(ctx, CreateReply::default().embed(latest).components(vec![]))
+        .edit(
+            ctx,
+            CreateReply::default()
+                .embed(latest.embed)
+                .components(vec![]),
+        )
         .await?;
     Ok(())
 }
 
-fn refresh_row(checking: bool) -> Vec<CreateActionRow> {
-    vec![CreateActionRow::Buttons(vec![
+fn buttons(can_start: bool, checking: bool) -> Vec<CreateActionRow> {
+    let mut row = vec![
         CreateButton::new("status:refresh")
             .label(if checking {
                 "Checking…"
@@ -78,10 +102,44 @@ fn refresh_row(checking: bool) -> Vec<CreateActionRow> {
             })
             .style(ButtonStyle::Primary)
             .disabled(checking),
-    ])]
+    ];
+    if can_start {
+        row.push(
+            CreateButton::new("status:start")
+                .label("Start server")
+                .style(ButtonStyle::Success)
+                .disabled(checking),
+        );
+    }
+    vec![CreateActionRow::Buttons(row)]
 }
 
-async fn check_status(app: &TriggerApp) -> CreateEmbed {
+fn notice(title: &str, text: &str, color: u32) -> Card {
+    Card {
+        embed: CreateEmbed::new()
+            .title(title)
+            .description(text)
+            .color(color)
+            .timestamp(Timestamp::now()),
+        can_start: false,
+    }
+}
+
+async fn load_card(app: &TriggerApp, request_start: bool) -> Card {
+    // Serialize starts across slash commands and clicks on separate status cards.
+    let _guard = if request_start {
+        let Ok(guard) = app.start_lock.try_lock() else {
+            return notice(
+                "Start already in progress",
+                "Refresh in a moment to check the server.",
+                0xf4af49,
+            );
+        };
+        Some(guard)
+    } else {
+        None
+    };
+
     let result = tokio::time::timeout(Duration::from_secs(10), app.status()).await;
     let status = match result {
         Ok(Ok(ApiReply {
@@ -102,7 +160,39 @@ async fn check_status(app: &TriggerApp) -> CreateEmbed {
             None
         }
     };
-    status_embed(status.as_ref())
+    let offline = status.as_ref().is_some_and(|s| !s.online);
+    if !request_start || !offline {
+        return Card {
+            embed: status_embed(status.as_ref()),
+            can_start: offline,
+        };
+    }
+
+    match tokio::time::timeout(Duration::from_secs(10), app.redeploy()).await {
+        Ok(Ok(reply)) if reply.status == StatusCode::ACCEPTED => notice(
+            "🟡 Minecraft · Start queued",
+            "The server may take a moment to come online. Refresh to check.",
+            0xf4af49,
+        ),
+        Ok(Ok(reply)) if reply.status == StatusCode::CONFLICT => notice(
+            "Start skipped",
+            "The server may already be running or starting. Refresh to check.",
+            0xf4af49,
+        ),
+        Ok(Ok(reply)) => {
+            eprintln!("Start request returned {}", reply.status);
+            notice(
+                "Start request rejected",
+                "The server service declined the request. Contact a server admin.",
+                0xee6268,
+            )
+        }
+        _ => notice(
+            "Start unconfirmed",
+            "Refresh to check the server before trying again.",
+            0xf4af49,
+        ),
+    }
 }
 
 fn status_embed(status: Option<&ServerStatus>) -> CreateEmbed {
@@ -119,7 +209,7 @@ fn status_embed(status: Option<&ServerStatus>) -> CreateEmbed {
         return embed
             .color(0xee6268)
             .title("🔴 Minecraft · Offline")
-            .description("The server is offline. Refresh to check again.");
+            .description("Start the server or refresh to check again.");
     }
 
     let latency = status
