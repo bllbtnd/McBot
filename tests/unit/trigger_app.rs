@@ -1,6 +1,4 @@
-use super::{
-    AnnouncementRequest, ServerStatus, TriggerApp, format_status_message, response_message,
-};
+use super::{AnnouncementRequest, TriggerApp, response_message};
 use poise::serenity_prelude::StatusCode;
 use std::{
     io::{Read, Write},
@@ -20,38 +18,6 @@ fn announcement_request_omits_color_when_none_is_selected() {
     assert_eq!(value["username"], "Alex");
     assert_eq!(value["message"], "Hello");
     assert!(value.get("color").is_none());
-}
-
-#[test]
-fn formats_online_and_offline_server_status() {
-    let online: ServerStatus = serde_json::from_value(serde_json::json!({
-        "online": true,
-        "latencyMs": 42,
-        "players": ["Alex", "Sam"]
-    }))
-    .unwrap();
-    assert_eq!(
-        format_status_message(&online),
-        "Server is **online** (42ms) - Players (2): Alex, Sam"
-    );
-
-    let online_without_details: ServerStatus = serde_json::from_value(serde_json::json!({
-        "online": true,
-        "latencyMs": null,
-        "players": []
-    }))
-    .unwrap();
-    assert_eq!(
-        format_status_message(&online_without_details),
-        "Server is **online** (n/a) - Players (0): none"
-    );
-
-    let offline: ServerStatus = serde_json::from_value(serde_json::json!({
-        "online": false,
-        "players": []
-    }))
-    .unwrap();
-    assert_eq!(format_status_message(&offline), "Server is **offline**.");
 }
 
 #[test]
@@ -76,10 +42,10 @@ async fn status_request_uses_the_status_endpoint_and_bearer_auth() {
 
     let reply = app.status().await.unwrap();
     assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(
-        format_status_message(reply.data.as_ref().unwrap()),
-        "Server is **online** (25ms) - Players (1): Alex"
-    );
+    let status = reply.data.unwrap();
+    assert!(status.online);
+    assert_eq!(status.latency_ms, Some(25));
+    assert_eq!(status.players, ["Alex"]);
 
     let request = server.join().unwrap();
     assert!(request.starts_with("GET /api/status HTTP/1.1"));

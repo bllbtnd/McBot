@@ -178,7 +178,7 @@ pub async fn run(config: Config) -> Result<(), Error> {
                 commands::help(),
                 commands::status(),
                 commands::announce(),
-                commands::redeploy(),
+                commands::start(),
                 commands::locations(),
                 commands::add_location(),
             ],

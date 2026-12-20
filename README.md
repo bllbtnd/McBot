@@ -1,6 +1,6 @@
 # McBot
 
-A beginner-friendly Discord bot for checking and redeploying a Minecraft server through a trigger app.
+A beginner-friendly Discord bot for checking and starting a Minecraft server through a trigger app.
 
 ## Project layout
 
@@ -35,7 +35,9 @@ The bot updates the command-guide message on startup with its restart time, onli
 
 ## Server status
 
-Use `/status` for a private card with the last check time, player count, player names and latency. A dash means latency was unavailable. The card distinguishes a confirmed offline server from a failed check. **Refresh** updates the same card for five minutes. Run `/status` again after the button expires.
+Use `/status` for a private card with the last check time, player count, player names and latency. A dash means latency was unavailable. The card distinguishes a confirmed offline server from a failed check. **Refresh** updates the same card for five minutes. Run `/status` again after the buttons expire.
+
+When the server is offline, **Start server** appears next to **Refresh**. The button and `/start` (formerly `/redeploy`) both check the server immediately before calling the existing `POST /api/redeploy` endpoint. If the server is online or status is unavailable, the bot skips the request. A queued start means the service accepted the request. Refresh to see when the server is online.
 
 ## Locations
 
