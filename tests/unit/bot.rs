@@ -1,6 +1,19 @@
-use super::build_command_guide;
+use super::{build_command_guide, should_delete_message};
 use crate::commands;
 use poise::serenity_prelude::{ChannelId, UserId};
+
+#[test]
+fn cleanup_targets_only_non_bot_messages_in_the_bot_channel() {
+    let bot_channel_id = ChannelId::new(123);
+
+    assert!(should_delete_message(bot_channel_id, bot_channel_id, false));
+    assert!(!should_delete_message(bot_channel_id, bot_channel_id, true));
+    assert!(!should_delete_message(
+        ChannelId::new(456),
+        bot_channel_id,
+        false
+    ));
+}
 
 #[test]
 fn command_guide_lists_slash_commands_and_their_arguments() {
