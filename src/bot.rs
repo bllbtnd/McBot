@@ -1,3 +1,5 @@
+//! Connects to Discord, registers slash commands, and handles bot-channel messages.
+
 use crate::{
     Error, commands, config::Config, location_store::LocationStore, trigger_app::TriggerApp,
 };
@@ -12,6 +14,7 @@ const NON_BOT_MESSAGE_DELETE_DELAY: Duration = Duration::from_secs(60);
 
 pub struct BotData {
     pub trigger_app: TriggerApp,
+    pub start_lock: tokio::sync::Mutex<()>,
     pub bot_channel_id: serenity::ChannelId,
     pub announcements_channel_id: serenity::ChannelId,
     pub locations: LocationStore,
@@ -52,6 +55,7 @@ impl serenity::EventHandler for MessageCleanupHandler {
             return;
         }
 
+        // Wait without blocking Discord's event handler from processing new messages.
         tokio::spawn(async move {
             tokio::time::sleep(NON_BOT_MESSAGE_DELETE_DELAY).await;
             if let Err(error) = message.delete(&ctx).await {
@@ -197,6 +201,7 @@ pub async fn run(config: Config) -> Result<(), Error> {
     let bot_info_message_id = config.bot_info_message_id;
     let bot_data = Arc::new(BotData {
         trigger_app: TriggerApp::new(config.trigger_app_url, config.trigger_api_key),
+        start_lock: tokio::sync::Mutex::new(()),
         bot_channel_id,
         announcements_channel_id,
         locations,
@@ -226,9 +231,9 @@ pub async fn run(config: Config) -> Result<(), Error> {
 
             Box::pin(async move {
                 let registered_commands = &framework.options().commands;
+                // Register commands only in the configured server while GUILD_ID is set.
                 let registration = match guild_id {
                     Some(guild_id) => {
-                        // Keep commands limited to the server when using GUILD_ID.
                         if let Err(error) =
                             serenity::Command::set_global_commands(&ctx.http, vec![]).await
                         {

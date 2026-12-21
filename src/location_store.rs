@@ -1,4 +1,6 @@
-use crate::Error;
+//! Defines saved Minecraft locations and persists them as JSON.
+
+use crate::{Error, tools::text::normalize_location_name};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -16,7 +18,7 @@ pub struct Location {
     pub dimension: Dimension,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, poise::ChoiceParameter)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Dimension {
     Overworld,
@@ -53,22 +55,6 @@ pub struct LocationStore {
     locations: RwLock<Vec<Location>>,
 }
 
-pub fn normalize_location_name(name: &str) -> String {
-    name.split_whitespace()
-        .map(|word| {
-            let mut characters = word.chars();
-            let Some(first_character) = characters.next() else {
-                return String::new();
-            };
-
-            let mut normalized = first_character.to_uppercase().collect::<String>();
-            normalized.push_str(&characters.as_str().to_lowercase());
-            normalized
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 impl LocationStore {
     pub async fn load(path: impl Into<PathBuf>) -> Result<Self, Error> {
         let path = path.into();
@@ -102,6 +88,7 @@ impl LocationStore {
             location.name = normalized_name;
         }
 
+        // Loading also upgrades older files by rewriting names in their normalized form.
         let store = Self {
             path,
             locations: RwLock::new(locations),
@@ -137,6 +124,8 @@ impl LocationStore {
 
         let mut updated_locations = current_locations.clone();
         updated_locations.push(location);
+
+        // Save before updating memory so a failed write leaves the current list unchanged.
         self.save(&updated_locations).await?;
         *current_locations = updated_locations;
 
@@ -152,6 +141,7 @@ impl LocationStore {
 
         let contents = serde_json::to_vec_pretty(locations)?;
         let temporary_path = self.path.with_extension("json.tmp");
+        // Write to a temporary file before replacing the saved JSON.
         tokio::fs::write(&temporary_path, contents).await?;
         tokio::fs::rename(temporary_path, &self.path).await?;
 

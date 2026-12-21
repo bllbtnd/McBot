@@ -1,45 +1,8 @@
-use super::{
-    AnnouncementColor, MinecraftDelivery, announcement_embed, delivery_receipt, normalize_message,
-    normalize_username,
-};
-
-mod text_cleanup {
-    use super::{normalize_message, normalize_username};
-
-    #[test]
-    fn message_replaces_newlines_and_collapses_whitespace() {
-        assert_eq!(
-            normalize_message("  Hello\n Minecraft\t!  "),
-            "Hello Minecraft !"
-        );
-    }
-
-    #[test]
-    fn message_containing_only_whitespace_becomes_empty() {
-        assert_eq!(normalize_message(" \n\t "), "");
-    }
-
-    #[test]
-    fn username_trims_and_removes_control_characters() {
-        assert_eq!(normalize_username("  Alex\nTheBuilder  "), "AlexTheBuilder");
-    }
-
-    #[test]
-    fn username_is_limited_to_32_characters() {
-        assert_eq!(normalize_username(&"a".repeat(40)).chars().count(), 32);
-    }
-
-    #[test]
-    fn username_without_visible_characters_becomes_empty() {
-        assert_eq!(normalize_username("\n\t"), "");
-    }
-}
+use super::{AnnouncementColorChoice, announcement_embed, delivery_receipt};
+use crate::services::announcement::MinecraftDelivery;
 
 mod delivery_feedback {
-    use super::super::minecraft_delivery_result;
     use super::{MinecraftDelivery, delivery_receipt};
-    use crate::trigger_app::ApiReply;
-    use poise::serenity_prelude::StatusCode;
 
     #[test]
     fn preview_is_private_and_terminal_replies_remove_controls() {
@@ -94,103 +57,19 @@ mod delivery_feedback {
             }
         }
     }
-
-    #[test]
-    fn maps_trigger_app_statuses_to_delivery_messages() {
-        let cases = [
-            (
-                StatusCode::OK,
-                Some(serde_json::json!({"ok": true})),
-                "reason",
-                "sent",
-            ),
-            (
-                StatusCode::OK,
-                Some(serde_json::json!({"ok": false})),
-                "reason",
-                "unexpected response",
-            ),
-            (
-                StatusCode::BAD_REQUEST,
-                None,
-                "bad message",
-                "Minecraft rejected the message: bad message",
-            ),
-            (
-                StatusCode::UNAUTHORIZED,
-                None,
-                "ignored",
-                "check TRIGGER_API_KEY",
-            ),
-            (StatusCode::CONFLICT, None, "ignored", "offline"),
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                None,
-                "ignored",
-                "missing its RESTART_PASSWORD",
-            ),
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                None,
-                "ignored",
-                "RCON unavailable",
-            ),
-            (
-                StatusCode::IM_A_TEAPOT,
-                None,
-                "try again",
-                "trigger app returned 418",
-            ),
-        ];
-
-        for (status, data, message, expected_part) in cases {
-            let reply = ApiReply {
-                status,
-                data,
-                message: message.to_string(),
-            };
-            let response = match minecraft_delivery_result(reply) {
-                MinecraftDelivery::Sent => "sent".to_string(),
-                MinecraftDelivery::Offline => "offline".to_string(),
-                MinecraftDelivery::RconUnavailable => "RCON unavailable".to_string(),
-                MinecraftDelivery::Failed(error) => error,
-            };
-            assert!(
-                response.contains(expected_part),
-                "response {response:?} did not contain {expected_part:?}"
-            );
-        }
-    }
 }
 
 mod discord_formatting {
-    use super::{AnnouncementColor, announcement_embed};
+    use super::{AnnouncementColorChoice, announcement_embed};
 
     #[test]
     fn embed_shows_the_username_message_and_selected_color() {
-        let embed = announcement_embed("Alex", "Hello", Some(AnnouncementColor::Aqua));
+        let embed = announcement_embed("Alex", "Hello", Some(AnnouncementColorChoice::Aqua));
         let value = serde_json::to_value(embed).unwrap();
 
         assert_eq!(value["author"]["name"], "Alex");
         assert_eq!(value["description"], "Hello");
         assert_eq!(value["color"], 5636095);
-    }
-
-    #[test]
-    fn every_announcement_color_has_the_expected_api_value() {
-        let colors = [
-            (AnnouncementColor::Gold, "gold"),
-            (AnnouncementColor::Aqua, "aqua"),
-            (AnnouncementColor::Green, "green"),
-            (AnnouncementColor::Red, "red"),
-            (AnnouncementColor::Yellow, "yellow"),
-            (AnnouncementColor::White, "white"),
-            (AnnouncementColor::Gray, "gray"),
-        ];
-
-        for (color, expected) in colors {
-            assert_eq!(color.as_api_value(), expected);
-        }
     }
 
     #[test]

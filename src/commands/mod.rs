@@ -1,3 +1,5 @@
+//! Discord slash commands, grouped by the feature they provide.
+
 mod announce;
 mod help;
 mod locations;

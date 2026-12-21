@@ -1,5 +1,5 @@
 use super::{AnnouncementRequest, TriggerApp, response_message};
-use poise::serenity_prelude::StatusCode;
+use reqwest::StatusCode;
 use std::{
     io::{Read, Write},
     net::TcpListener,

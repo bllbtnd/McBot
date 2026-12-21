@@ -1,13 +1,11 @@
-use crate::Error;
-use poise::serenity_prelude::StatusCode;
-use reqwest::{Client, Method};
+//! Sends authenticated HTTP requests to the Minecraft trigger app.
+
+use crate::{Error, tools::http::AuthenticatedHttpClient};
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 
 pub struct TriggerApp {
-    http: Client,
-    base_url: String,
-    api_key: String,
-    pub start_lock: tokio::sync::Mutex<()>,
+    http_api: AuthenticatedHttpClient,
 }
 
 pub struct ApiReply<T> {
@@ -35,36 +33,33 @@ struct AnnouncementRequest<'a> {
 impl TriggerApp {
     pub fn new(base_url: String, api_key: String) -> Self {
         Self {
-            http: Client::new(),
-            start_lock: tokio::sync::Mutex::new(()),
-            base_url,
-            api_key,
+            http_api: AuthenticatedHttpClient::new(base_url, api_key),
         }
     }
 
     pub async fn status(&self) -> Result<ApiReply<ServerStatus>, Error> {
-        let (status, body) = self.request(Method::GET, "/api/status", None).await?;
-        let message = response_message(&body);
-        let data = if status == StatusCode::OK {
-            Some(serde_json::from_value(body)?)
+        let response = self.http_api.get("/api/status").await?;
+        let message = response_message(&response.body);
+        let data = if response.status == StatusCode::OK {
+            Some(serde_json::from_value(response.body)?)
         } else {
             None
         };
 
         Ok(ApiReply {
-            status,
+            status: response.status,
             data,
             message,
         })
     }
 
     pub async fn redeploy(&self) -> Result<ApiReply<()>, Error> {
-        let (status, body) = self.request(Method::POST, "/api/redeploy", None).await?;
+        let response = self.http_api.post("/api/redeploy").await?;
 
         Ok(ApiReply {
-            status,
+            status: response.status,
             data: None,
-            message: response_message(&body),
+            message: response_message(&response.body),
         })
     }
 
@@ -79,36 +74,15 @@ impl TriggerApp {
             message,
             color,
         })?;
-        let (status, body) = self
-            .request(Method::POST, "/api/announce", Some(body))
-            .await?;
-        let message = response_message(&body);
-        let data = (status == StatusCode::OK).then_some(body);
+        let response = self.http_api.post_json("/api/announce", body).await?;
+        let message = response_message(&response.body);
+        let data = (response.status == StatusCode::OK).then_some(response.body);
 
         Ok(ApiReply {
-            status,
+            status: response.status,
             data,
             message,
         })
-    }
-
-    async fn request(
-        &self,
-        method: Method,
-        path: &str,
-        body: Option<serde_json::Value>,
-    ) -> Result<(StatusCode, serde_json::Value), Error> {
-        let url = format!("{}{}", self.base_url.trim_end_matches('/'), path);
-        let request = self.http.request(method, url).bearer_auth(&self.api_key);
-        let request = match body {
-            Some(body) => request.json(&body),
-            None => request,
-        };
-        let response = request.send().await?;
-        let status = response.status();
-        let body = response.json().await?;
-
-        Ok((status, body))
     }
 }
 

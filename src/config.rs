@@ -1,3 +1,5 @@
+//! Reads the bot's settings from environment variables.
+
 use crate::Error;
 use std::{env, io, io::ErrorKind};
 
@@ -12,24 +14,20 @@ pub struct Config {
 }
 
 impl Config {
+    /// Reads settings from the process environment.
     pub fn from_env() -> Result<Self, Error> {
         Self::from_lookup(|name| env::var(name))
     }
 
+    // Taking a lookup function lets tests provide settings without changing process variables.
     fn from_lookup(
         mut lookup: impl FnMut(&str) -> Result<String, env::VarError>,
     ) -> Result<Self, Error> {
         let discord_token = required_env("DISCORD_TOKEN", &mut lookup)?;
         let trigger_app_url = required_env("TRIGGER_APP_URL", &mut lookup)?;
         let trigger_api_key = required_env("TRIGGER_API_KEY", &mut lookup)?;
-        let bot_channel_id = parse_id(
-            "BOT_CHANNEL_ID",
-            &required_env("BOT_CHANNEL_ID", &mut lookup)?,
-        )?;
-        let announcements_channel_id = parse_id(
-            "ANNOUNCEMENTS_CHANNEL_ID",
-            &required_env("ANNOUNCEMENTS_CHANNEL_ID", &mut lookup)?,
-        )?;
+        let bot_channel_id = required_id("BOT_CHANNEL_ID", &mut lookup)?;
+        let announcements_channel_id = required_id("ANNOUNCEMENTS_CHANNEL_ID", &mut lookup)?;
         let bot_info_message_id = optional_id("BOT_INFO_MESSAGE_ID", &mut lookup)?;
         let guild_id = optional_id("GUILD_ID", &mut lookup)?;
 
@@ -56,6 +54,14 @@ fn required_env(
         )
         .into()
     })
+}
+
+fn required_id(
+    name: &str,
+    lookup: &mut impl FnMut(&str) -> Result<String, env::VarError>,
+) -> Result<u64, Error> {
+    let value = required_env(name, lookup)?;
+    parse_id(name, &value)
 }
 
 fn optional_id(

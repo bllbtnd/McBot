@@ -1,18 +1,24 @@
+//! Previews announcements before sending them to Discord and Minecraft.
+
 use crate::{
     Error,
     bot::{Context, check_bot_channel},
+    services::announcement::{
+        AnnouncementColor as AnnouncementColorValue, AnnouncementInputError, MessageInputError,
+        MinecraftDelivery, prepare_announcement, prepare_message, send_to_minecraft,
+    },
 };
 use poise::serenity_prelude::{
     self as serenity, ButtonStyle, ComponentInteractionCollector, CreateActionRow, CreateButton,
     CreateEmbedFooter, CreateInteractionResponse, CreateInteractionResponseMessage,
-    ModalInteractionCollector, StatusCode,
+    ModalInteractionCollector,
     builder::{CreateEmbed, CreateEmbedAuthor, CreateMessage},
 };
 use poise::{CreateReply, Modal};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, poise::ChoiceParameter)]
-enum AnnouncementColor {
+enum AnnouncementColorChoice {
     Gold,
     Aqua,
     Green,
@@ -22,19 +28,27 @@ enum AnnouncementColor {
     Gray,
 }
 
-impl AnnouncementColor {
-    fn as_api_value(self) -> &'static str {
-        match self {
-            Self::Gold => "gold",
-            Self::Aqua => "aqua",
-            Self::Green => "green",
-            Self::Red => "red",
-            Self::Yellow => "yellow",
-            Self::White => "white",
-            Self::Gray => "gray",
+impl From<AnnouncementColorChoice> for AnnouncementColorValue {
+    fn from(color: AnnouncementColorChoice) -> Self {
+        match color {
+            AnnouncementColorChoice::Gold => Self::Gold,
+            AnnouncementColorChoice::Aqua => Self::Aqua,
+            AnnouncementColorChoice::Green => Self::Green,
+            AnnouncementColorChoice::Red => Self::Red,
+            AnnouncementColorChoice::Yellow => Self::Yellow,
+            AnnouncementColorChoice::White => Self::White,
+            AnnouncementColorChoice::Gray => Self::Gray,
         }
     }
+}
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PreviewDecision {
+    Send,
+    Cancel,
+}
+
+impl AnnouncementColorChoice {
     fn discord_color(self) -> serenity::Colour {
         match self {
             Self::Gold => serenity::Colour::from_rgb(255, 170, 0),
@@ -56,81 +70,85 @@ pub async fn announce(
     ctx: Context<'_>,
     #[description = "Message to broadcast (up to 256 characters)"] message: String,
     #[description = "Optional: gold, aqua, green, red, yellow, white, or gray"] color: Option<
-        AnnouncementColor,
+        AnnouncementColorChoice,
     >,
 ) -> Result<(), Error> {
     if !check_bot_channel(&ctx).await? {
         return Ok(());
     }
 
-    let username = normalize_username(&ctx.author().name);
-    if username.is_empty() {
-        ctx.say("Your Discord username could not be used for the announcement.")
-            .await?;
-        return Ok(());
-    }
-
-    let message = normalize_message(&message);
-    let character_count = message.chars().count();
-    if !(1..=256).contains(&character_count) {
-        ctx.say("The announcement must be between 1 and 256 characters after cleanup.")
-            .await?;
-        return Ok(());
-    }
+    let announcement = match prepare_announcement(&ctx.author().name, &message) {
+        Ok(announcement) => announcement,
+        Err(AnnouncementInputError::InvalidUsername) => {
+            ctx.say("Your Discord username could not be used for the announcement.")
+                .await?;
+            return Ok(());
+        }
+        Err(AnnouncementInputError::InvalidMessageLength) => {
+            ctx.say("The announcement must be between 1 and 256 characters after cleanup.")
+                .await?;
+            return Ok(());
+        }
+    };
+    let username = announcement.username;
+    let mut draft_message = announcement.message;
 
     let channel = ctx.data().announcements_channel_id;
-    let draft = |text: &str| preview(&username, text, color, channel);
-    let mut message = message;
-    let reply = ctx.send(draft(&message)).await?;
-    let id = reply.message().await?.id;
-    let deadline = Instant::now() + Duration::from_secs(180);
+    let make_preview = |text: &str| preview(&username, text, color, channel);
+    let reply = ctx.send(make_preview(&draft_message)).await?;
+    let preview_message_id = reply.message().await?.id;
+    let preview_expires_at = Instant::now() + Duration::from_secs(180);
     let discord = ctx.serenity_context();
-    let mut modal_id: Option<String> = None;
+    let mut open_modal_id: Option<String> = None;
 
     // Closing a modal emits no event. Keep listening for the original buttons too.
-    let cancelled = loop {
-        let buttons = ComponentInteractionCollector::new(&discord.shard)
+    let decision = loop {
+        let button_interactions = ComponentInteractionCollector::new(&discord.shard)
             .author_id(ctx.author().id)
-            .message_id(id);
-        let edits = ModalInteractionCollector::new(&discord.shard)
+            .message_id(preview_message_id);
+        let modal_submissions = ModalInteractionCollector::new(&discord.shard)
             .author_id(ctx.author().id)
-            .custom_ids(modal_id.clone().into_iter().collect());
+            .custom_ids(open_modal_id.clone().into_iter().collect());
         tokio::select! {
-            _ = tokio::time::sleep_until(deadline.into()) => break None,
-            Some(click) = buttons.next() => {
-                if click.data.custom_id == "announce_edit" {
-                    let key = click.id.to_string();
-                    let form = EditAnnouncement { message: message.clone() };
-                    click.create_response(discord, EditAnnouncement::create(Some(form), key.clone())).await?;
-                    modal_id = Some(key);
+            // Expiration sends the latest valid draft automatically.
+            _ = tokio::time::sleep_until(preview_expires_at.into()) => break PreviewDecision::Send,
+            Some(button_interaction) = button_interactions.next() => {
+                if button_interaction.data.custom_id == "announce_edit" {
+                    let modal_id = button_interaction.id.to_string();
+                    let form = EditAnnouncement { message: draft_message.clone() };
+                    button_interaction.create_response(discord, EditAnnouncement::create(Some(form), modal_id.clone())).await?;
+                    open_modal_id = Some(modal_id);
                     continue;
                 }
-                click.create_response(discord, CreateInteractionResponse::Acknowledge).await?;
-                if click.data.custom_id == "announce_send" {
-                    break None;
+                button_interaction.create_response(discord, CreateInteractionResponse::Acknowledge).await?;
+                if button_interaction.data.custom_id == "announce_send" {
+                    break PreviewDecision::Send;
                 }
-                break Some("Announcement cancelled");
+                break PreviewDecision::Cancel;
             }
-            Some(edit) = edits.next(), if modal_id.is_some() => {
-                modal_id = None;
-                let edited = normalize_message(&EditAnnouncement::parse(edit.data.clone())?.message);
-                if !(1..=256).contains(&edited.chars().count()) {
+            Some(modal_submission) = modal_submissions.next(), if open_modal_id.is_some() => {
+                open_modal_id = None;
+                let edited_message = EditAnnouncement::parse(modal_submission.data.clone())?.message;
+                let edited = match prepare_message(&edited_message) {
+                    Ok(message) => message,
+                    Err(MessageInputError::InvalidLength) => {
                     // Keep the previous draft and preview open; only reject this edit.
                     let warning = CreateInteractionResponseMessage::new()
                         .ephemeral(true)
                         .content("Edit ignored · The message must be 1–256 characters after cleanup. Your previous draft is unchanged.");
-                    edit.create_response(discord, CreateInteractionResponse::Message(warning)).await?;
+                    modal_submission.create_response(discord, CreateInteractionResponse::Message(warning)).await?;
                     continue;
-                }
-                edit.create_response(discord, CreateInteractionResponse::Acknowledge).await?;
-                message = edited;
-                reply.edit(ctx, draft(&message)).await?;
+                    }
+                };
+                modal_submission.create_response(discord, CreateInteractionResponse::Acknowledge).await?;
+                draft_message = edited;
+                reply.edit(ctx, make_preview(&draft_message)).await?;
             }
         }
     };
-    if let Some(reason) = cancelled {
+    if decision == PreviewDecision::Cancel {
         let notice = CreateEmbed::new()
-            .title(reason)
+            .title("Announcement cancelled")
             .description("Nothing was sent.");
         reply.edit(ctx, closed_reply(notice)).await?;
         return Ok(());
@@ -138,7 +156,7 @@ pub async fn announce(
     let progress = CreateEmbed::new().title("Sending announcement…");
     reply.edit(ctx, closed_reply(progress)).await?;
 
-    let embed = announcement_embed(&username, &message, color);
+    let embed = announcement_embed(&username, &draft_message, color);
     let discord_error = ctx
         .data()
         .announcements_channel_id
@@ -151,19 +169,13 @@ pub async fn announce(
         eprintln!("Failed to post announcement to Discord: {error}");
     }
 
-    let minecraft_result = match ctx
-        .data()
-        .trigger_app
-        .announce(
-            &username,
-            &message,
-            color.map(AnnouncementColor::as_api_value),
-        )
-        .await
-    {
-        Ok(reply) => minecraft_delivery_result(reply),
-        Err(error) => MinecraftDelivery::Failed(format!("could not reach trigger app: {error}")),
-    };
+    let minecraft_result = send_to_minecraft(
+        &ctx.data().trigger_app,
+        &username,
+        &draft_message,
+        color.map(AnnouncementColorValue::from),
+    )
+    .await;
 
     let receipt = delivery_receipt(discord_error.is_none(), minecraft_result);
     reply.edit(ctx, closed_reply(receipt)).await?;
@@ -174,7 +186,7 @@ pub async fn announce(
 fn announcement_embed(
     username: &str,
     message: &str,
-    color: Option<AnnouncementColor>,
+    color: Option<AnnouncementColorChoice>,
 ) -> CreateEmbed {
     let mut embed = CreateEmbed::new()
         .author(CreateEmbedAuthor::new(username))
@@ -183,42 +195,6 @@ fn announcement_embed(
         embed = embed.color(color.discord_color());
     }
     embed
-}
-
-enum MinecraftDelivery {
-    Sent,
-    Offline,
-    RconUnavailable,
-    Failed(String),
-}
-
-fn minecraft_delivery_result(
-    reply: crate::trigger_app::ApiReply<serde_json::Value>,
-) -> MinecraftDelivery {
-    match reply.status {
-        StatusCode::OK => {
-            if reply.data.as_ref().and_then(|body| body["ok"].as_bool()) == Some(true) {
-                MinecraftDelivery::Sent
-            } else {
-                eprintln!("Trigger app returned 200 without ok: true for an announcement");
-                MinecraftDelivery::Failed("trigger app returned an unexpected response".to_string())
-            }
-        }
-        StatusCode::BAD_REQUEST => {
-            MinecraftDelivery::Failed(format!("Minecraft rejected the message: {}", reply.message))
-        }
-        StatusCode::UNAUTHORIZED => MinecraftDelivery::Failed(
-            "the trigger app rejected its API key; check TRIGGER_API_KEY".to_string(),
-        ),
-        StatusCode::CONFLICT => MinecraftDelivery::Offline,
-        StatusCode::INTERNAL_SERVER_ERROR => MinecraftDelivery::Failed(
-            "the trigger app is missing its RESTART_PASSWORD configuration".to_string(),
-        ),
-        StatusCode::SERVICE_UNAVAILABLE => MinecraftDelivery::RconUnavailable,
-        status => {
-            MinecraftDelivery::Failed(format!("trigger app returned {status}: {}", reply.message))
-        }
-    }
 }
 
 #[derive(poise::Modal)]
@@ -233,7 +209,7 @@ struct EditAnnouncement {
 fn preview(
     username: &str,
     message: &str,
-    color: Option<AnnouncementColor>,
+    color: Option<AnnouncementColorChoice>,
     channel: serenity::ChannelId,
 ) -> CreateReply {
     let embed = announcement_embed(username, message, color)
@@ -294,32 +270,6 @@ fn delivery_receipt(discord_ok: bool, minecraft: MinecraftDelivery) -> CreateEmb
             true,
         )
         .field("Minecraft", result, true)
-}
-
-fn normalize_username(username: &str) -> String {
-    username
-        .chars()
-        .filter(|character| !character.is_control())
-        .collect::<String>()
-        .trim()
-        .chars()
-        .take(32)
-        .collect()
-}
-
-fn normalize_message(message: &str) -> String {
-    let message = message
-        .chars()
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect::<String>();
-
-    message.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]

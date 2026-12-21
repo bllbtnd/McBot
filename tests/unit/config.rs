@@ -1,7 +1,7 @@
 use super::Config;
 use std::{collections::HashMap, env};
 
-fn config_from(values: &[(&str, &str)]) -> Result<Config, crate::Error> {
+fn config_from_values(values: &[(&str, &str)]) -> Result<Config, crate::Error> {
     let values = values
         .iter()
         .map(|(name, value)| (*name, (*value).to_string()))
@@ -20,7 +20,7 @@ const REQUIRED_VALUES: &[(&str, &str)] = &[
 
 #[test]
 fn loads_required_values_and_leaves_optional_ids_empty() {
-    let config = config_from(REQUIRED_VALUES).unwrap();
+    let config = config_from_values(REQUIRED_VALUES).unwrap();
 
     assert_eq!(config.discord_token, "discord-token");
     assert_eq!(config.trigger_app_url, "https://trigger.example");
@@ -36,7 +36,7 @@ fn loads_optional_ids_when_present() {
     let mut values = REQUIRED_VALUES.to_vec();
     values.extend([("BOT_INFO_MESSAGE_ID", "789"), ("GUILD_ID", "101112")]);
 
-    let config = config_from(&values).unwrap();
+    let config = config_from_values(&values).unwrap();
 
     assert_eq!(config.bot_info_message_id, Some(789));
     assert_eq!(config.guild_id, Some(101112));
@@ -44,7 +44,7 @@ fn loads_optional_ids_when_present() {
 
 #[test]
 fn reports_the_name_of_a_missing_required_value() {
-    let error = config_from(&REQUIRED_VALUES[..4]).err().unwrap();
+    let error = config_from_values(&REQUIRED_VALUES[..4]).err().unwrap();
 
     assert!(error.to_string().contains("ANNOUNCEMENTS_CHANNEL_ID"));
 }
@@ -53,9 +53,9 @@ fn reports_the_name_of_a_missing_required_value() {
 fn rejects_invalid_channel_and_optional_ids() {
     let mut invalid_channel = REQUIRED_VALUES.to_vec();
     invalid_channel[3] = ("BOT_CHANNEL_ID", "not-a-number");
-    assert!(config_from(&invalid_channel).is_err());
+    assert!(config_from_values(&invalid_channel).is_err());
 
     let mut invalid_optional = REQUIRED_VALUES.to_vec();
     invalid_optional.push(("GUILD_ID", "not-a-number"));
-    assert!(config_from(&invalid_optional).is_err());
+    assert!(config_from_values(&invalid_optional).is_err());
 }

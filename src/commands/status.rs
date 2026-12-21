@@ -1,7 +1,10 @@
+//! Displays Minecraft status and offers controls to refresh or start the server.
+
 use crate::{
     Error,
     bot::{Context, check_bot_channel},
-    trigger_app::{ApiReply, ServerStatus, TriggerApp},
+    services::server::{self, ServerCheck, StartResult, StatusAction},
+    trigger_app::ServerStatus,
 };
 use poise::{
     CreateReply,
@@ -9,7 +12,7 @@ use poise::{
     serenity_prelude::{
         ButtonStyle, ComponentInteractionCollector, CreateActionRow, CreateButton, CreateEmbed,
         CreateEmbedFooter, CreateInteractionResponse, CreateInteractionResponseMessage,
-        EditInteractionResponse, StatusCode, Timestamp,
+        EditInteractionResponse, Timestamp,
     },
 };
 use std::time::Duration;
@@ -19,7 +22,7 @@ use std::time::Duration;
     description_localized("en-US", "Check server status, latency and who is playing")
 )]
 pub async fn status(ctx: Context<'_>) -> Result<(), Error> {
-    show_card(ctx, false).await
+    show_card(ctx, StatusAction::Check).await
 }
 
 #[poise::command(
@@ -27,7 +30,7 @@ pub async fn status(ctx: Context<'_>) -> Result<(), Error> {
     description_localized("en-US", "Start the Minecraft server if it is offline")
 )]
 pub async fn start(ctx: Context<'_>) -> Result<(), Error> {
-    show_card(ctx, true).await
+    show_card(ctx, StatusAction::Start).await
 }
 
 struct Card {
@@ -35,48 +38,57 @@ struct Card {
     can_start: bool,
 }
 
-async fn show_card(ctx: Context<'_>, request_start: bool) -> Result<(), Error> {
+async fn show_card(ctx: Context<'_>, action: StatusAction) -> Result<(), Error> {
     if !check_bot_channel(&ctx).await? {
         return Ok(());
     }
 
-    let app = &ctx.data().trigger_app;
-    let mut latest = load_card(app, request_start).await;
+    let mut current_card = card_from_server_check(
+        server::check_server(&ctx.data().trigger_app, &ctx.data().start_lock, action).await,
+    );
     let reply = ctx
         .send(
             CreateReply::default()
                 .ephemeral(true)
-                .embed(latest.embed.clone())
-                .components(buttons(latest.can_start, false)),
+                .embed(current_card.embed.clone())
+                .components(buttons(current_card.can_start, false)),
         )
         .await?;
     let discord = ctx.serenity_context();
-    let mut clicks = ComponentInteractionCollector::new(discord)
+    let mut button_interactions = ComponentInteractionCollector::new(discord)
         .author_id(ctx.author().id)
         .message_id(reply.message().await?.id)
         .custom_ids(vec!["status:refresh".into(), "status:start".into()])
         .timeout(Duration::from_secs(300))
         .stream();
 
-    while let Some(click) = clicks.next().await {
+    while let Some(button_interaction) = button_interactions.next().await {
         // Acknowledge immediately and prevent repeated clicks during a slow check.
-        click
+        button_interaction
             .create_response(
                 discord,
                 CreateInteractionResponse::UpdateMessage(
                     CreateInteractionResponseMessage::new()
-                        .components(buttons(latest.can_start, true)),
+                        .components(buttons(current_card.can_start, true)),
                 ),
             )
             .await?;
-        let start_requested = latest.can_start && click.data.custom_id == "status:start";
-        latest = load_card(app, start_requested).await;
-        click
+        let next_action =
+            if current_card.can_start && button_interaction.data.custom_id == "status:start" {
+                StatusAction::Start
+            } else {
+                StatusAction::Check
+            };
+        current_card = card_from_server_check(
+            server::check_server(&ctx.data().trigger_app, &ctx.data().start_lock, next_action)
+                .await,
+        );
+        button_interaction
             .edit_response(
                 discord,
                 EditInteractionResponse::new()
-                    .embed(latest.embed.clone())
-                    .components(buttons(latest.can_start, false)),
+                    .embed(current_card.embed.clone())
+                    .components(buttons(current_card.can_start, false)),
             )
             .await?;
     }
@@ -85,7 +97,7 @@ async fn show_card(ctx: Context<'_>, request_start: bool) -> Result<(), Error> {
         .edit(
             ctx,
             CreateReply::default()
-                .embed(latest.embed)
+                .embed(current_card.embed)
                 .components(vec![]),
         )
         .await?;
@@ -125,71 +137,40 @@ fn notice(title: &str, text: &str, color: u32) -> Card {
     }
 }
 
-async fn load_card(app: &TriggerApp, request_start: bool) -> Card {
-    // Serialize starts across slash commands and clicks on separate status cards.
-    let _guard = if request_start {
-        let Ok(guard) = app.start_lock.try_lock() else {
-            return notice(
-                "Start already in progress",
-                "Refresh in a moment to check the server.",
-                0xf4af49,
-            );
-        };
-        Some(guard)
-    } else {
-        None
-    };
-
-    let result = tokio::time::timeout(Duration::from_secs(10), app.status()).await;
-    let status = match result {
-        Ok(Ok(ApiReply {
-            status: StatusCode::OK,
-            data,
-            ..
-        })) => data,
-        Ok(Ok(reply)) => {
-            eprintln!("Status check returned {}", reply.status);
-            None
+fn card_from_server_check(result: ServerCheck) -> Card {
+    match result {
+        ServerCheck::Status(server_status) => {
+            let can_start = server_status
+                .as_ref()
+                .is_some_and(|server_status| !server_status.online);
+            Card {
+                embed: status_embed(server_status.as_ref()),
+                can_start,
+            }
         }
-        Ok(Err(error)) => {
-            eprintln!("Status check failed: {error}");
-            None
-        }
-        Err(_) => {
-            eprintln!("Status check timed out");
-            None
-        }
-    };
-    let offline = status.as_ref().is_some_and(|s| !s.online);
-    if !request_start || !offline {
-        return Card {
-            embed: status_embed(status.as_ref()),
-            can_start: offline,
-        };
-    }
-
-    match tokio::time::timeout(Duration::from_secs(10), app.redeploy()).await {
-        Ok(Ok(reply)) if reply.status == StatusCode::ACCEPTED => notice(
+        ServerCheck::Start(StartResult::Queued) => notice(
             "🟡 Minecraft · Start queued",
             "The server may take a moment to come online. Refresh to check.",
             0xf4af49,
         ),
-        Ok(Ok(reply)) if reply.status == StatusCode::CONFLICT => notice(
+        ServerCheck::Start(StartResult::AlreadyRunning) => notice(
             "Start skipped",
             "The server may already be running or starting. Refresh to check.",
             0xf4af49,
         ),
-        Ok(Ok(reply)) => {
-            eprintln!("Start request returned {}", reply.status);
-            notice(
-                "Start request rejected",
-                "The server service declined the request. Contact a server admin.",
-                0xee6268,
-            )
-        }
-        _ => notice(
+        ServerCheck::Start(StartResult::Rejected) => notice(
+            "Start request rejected",
+            "The server service declined the request. Contact a server admin.",
+            0xee6268,
+        ),
+        ServerCheck::Start(StartResult::Unconfirmed) => notice(
             "Start unconfirmed",
             "Refresh to check the server before trying again.",
+            0xf4af49,
+        ),
+        ServerCheck::Start(StartResult::AlreadyInProgress) => notice(
+            "Start already in progress",
+            "Refresh in a moment to check the server.",
             0xf4af49,
         ),
     }

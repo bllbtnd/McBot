@@ -1,18 +1,33 @@
+//! Adds saved Minecraft locations and displays them by dimension.
+
 use crate::{
     Error,
     bot::{Context, check_bot_channel},
-    location_store::{Dimension, Location, normalize_location_name},
+    location_store::{Dimension, Location},
+    services::locations::{
+        AddLocationError, AddLocationResult, LocationInputError, filter_by_dimension, save_location,
+    },
 };
 use poise::{
     CreateReply,
     serenity_prelude::{Colour, builder::CreateEmbed, builder::CreateEmbedFooter},
 };
-use std::str::FromStr;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LocationInputError {
-    EmptyName,
-    InvalidDimension,
+#[derive(Clone, Copy, Debug, poise::ChoiceParameter)]
+enum DimensionChoice {
+    Overworld,
+    Nether,
+    End,
+}
+
+impl From<DimensionChoice> for Dimension {
+    fn from(choice: DimensionChoice) -> Self {
+        match choice {
+            DimensionChoice::Overworld => Self::Overworld,
+            DimensionChoice::Nether => Self::Nether,
+            DimensionChoice::End => Self::End,
+        }
+    }
 }
 
 #[poise::command(
@@ -32,21 +47,8 @@ pub async fn add_location(
         return Ok(());
     }
 
-    let location = match build_location(&name, [x, y, z], &dimension) {
-        Ok(location) => location,
-        Err(LocationInputError::EmptyName) => {
-            ctx.say("Please give the location a name.").await?;
-            return Ok(());
-        }
-        Err(LocationInputError::InvalidDimension) => {
-            ctx.say("Dimension must be `overworld`, `nether`, or `end`.")
-                .await?;
-            return Ok(());
-        }
-    };
-
-    match ctx.data().locations.add(location.clone()).await {
-        Ok(true) => {
+    match save_location(&ctx.data().locations, &name, [x, y, z], &dimension).await {
+        Ok(AddLocationResult::Added(location)) => {
             ctx.say(format!(
                 "Saved **{}** at X {}, Y {}, Z {} ({})",
                 location.name,
@@ -57,10 +59,17 @@ pub async fn add_location(
             ))
             .await?;
         }
-        Ok(false) => {
+        Ok(AddLocationResult::AlreadyExists) => {
             ctx.say("A location with that name already exists.").await?;
         }
-        Err(error) => {
+        Err(AddLocationError::InvalidInput(LocationInputError::EmptyName)) => {
+            ctx.say("Please give the location a name.").await?;
+        }
+        Err(AddLocationError::InvalidInput(LocationInputError::InvalidDimension)) => {
+            ctx.say("Dimension must be `overworld`, `nether`, or `end`.")
+                .await?;
+        }
+        Err(AddLocationError::Storage(error)) => {
             eprintln!("Failed to save location: {error}");
             ctx.say("I couldn't save that location. Please try again later.")
                 .await?;
@@ -76,37 +85,18 @@ pub async fn add_location(
 )]
 pub async fn locations(
     ctx: Context<'_>,
-    #[description = "Only show locations in this dimension"] dimension: Option<Dimension>,
+    #[description = "Only show locations in this dimension"] dimension: Option<DimensionChoice>,
 ) -> Result<(), Error> {
     if !check_bot_channel(&ctx).await? {
         return Ok(());
     }
 
+    let dimension = dimension.map(Dimension::from);
     let locations = filter_by_dimension(ctx.data().locations.list().await, dimension);
     let embed = locations_embed(locations, dimension);
     ctx.send(CreateReply::default().embed(embed).ephemeral(true))
         .await?;
     Ok(())
-}
-
-fn build_location(
-    name: &str,
-    coordinates: [i32; 3],
-    dimension: &str,
-) -> Result<Location, LocationInputError> {
-    let name = normalize_location_name(name);
-    if name.is_empty() {
-        return Err(LocationInputError::EmptyName);
-    }
-
-    let dimension =
-        Dimension::from_str(dimension.trim()).map_err(|()| LocationInputError::InvalidDimension)?;
-
-    Ok(Location {
-        name,
-        coordinates,
-        dimension,
-    })
 }
 
 fn locations_embed(locations: Vec<Location>, dimension: Option<Dimension>) -> CreateEmbed {
@@ -148,13 +138,6 @@ fn locations_embed(locations: Vec<Location>, dimension: Option<Dimension>) -> Cr
     }
 
     embed
-}
-
-fn filter_by_dimension(locations: Vec<Location>, dimension: Option<Dimension>) -> Vec<Location> {
-    locations
-        .into_iter()
-        .filter(|location| dimension.is_none_or(|dimension| location.dimension == dimension))
-        .collect()
 }
 
 #[cfg(test)]

@@ -1,3 +1,5 @@
+//! Shows the privately generated command guide.
+
 use crate::{
     Error,
     bot::{Context, check_bot_channel},
