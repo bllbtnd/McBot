@@ -13,6 +13,12 @@ mod delivery_feedback {
         let embed = serde_json::to_value(&draft.embeds[0]).unwrap();
         assert_eq!(embed["description"], "Hello");
         assert_eq!(embed["fields"][0]["value"], "<#42> · Minecraft chat");
+        assert!(
+            embed["footer"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Discord post deleted after 24 hours")
+        );
         let row = serde_json::to_value(&draft.components.unwrap()[0]).unwrap();
         for (i, id) in ["announce_send", "announce_edit", "announce_cancel"]
             .iter()
@@ -70,6 +76,10 @@ mod discord_formatting {
         assert_eq!(value["author"]["name"], "Alex");
         assert_eq!(value["description"], "Hello");
         assert_eq!(value["color"], 5636095);
+        assert_eq!(
+            value["footer"]["text"],
+            "This announcement is automatically deleted from Discord after 24 hours."
+        );
     }
 
     #[test]

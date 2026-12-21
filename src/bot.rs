@@ -11,6 +11,7 @@ use std::{
 };
 
 const NON_BOT_MESSAGE_DELETE_DELAY: Duration = Duration::from_secs(60);
+const ANNOUNCEMENT_DELETE_DELAY: Duration = Duration::from_hours(24);
 
 pub struct BotData {
     pub trigger_app: TriggerApp,
@@ -36,32 +37,45 @@ pub async fn check_bot_channel(ctx: &Context<'_>) -> Result<bool, Error> {
     Ok(true)
 }
 
-fn should_delete_message(
+fn message_cleanup_delay(
     message_channel_id: serenity::ChannelId,
     bot_channel_id: serenity::ChannelId,
+    announcement_channel_id: serenity::ChannelId,
     author_is_bot: bool,
-) -> bool {
-    message_channel_id == bot_channel_id && !author_is_bot
+) -> Option<Duration> {
+    if message_channel_id == bot_channel_id && !author_is_bot {
+        Some(NON_BOT_MESSAGE_DELETE_DELAY)
+    } else if message_channel_id == announcement_channel_id {
+        Some(ANNOUNCEMENT_DELETE_DELAY)
+    } else {
+        None
+    }
 }
 
 struct MessageCleanupHandler {
     bot_channel_id: serenity::ChannelId,
+    announcements_channel_id: serenity::ChannelId,
 }
 
 #[serenity::async_trait]
 impl serenity::EventHandler for MessageCleanupHandler {
     async fn message(&self, ctx: serenity::Context, message: serenity::Message) {
-        if !should_delete_message(message.channel_id, self.bot_channel_id, message.author.bot) {
+        let Some(delete_after) = message_cleanup_delay(
+            message.channel_id,
+            self.bot_channel_id,
+            self.announcements_channel_id,
+            message.author.bot,
+        ) else {
             return;
-        }
+        };
 
         // Wait without blocking Discord's event handler from processing new messages.
         tokio::spawn(async move {
-            tokio::time::sleep(NON_BOT_MESSAGE_DELETE_DELAY).await;
+            tokio::time::sleep(delete_after).await;
             if let Err(error) = message.delete(&ctx).await {
                 eprintln!(
-                    "Failed to delete message {} from bot channel after the cleanup delay: {error}",
-                    message.id
+                    "Failed to delete message {} after a {:?} cleanup delay: {error}",
+                    message.id, delete_after
                 );
             }
         });
@@ -297,7 +311,10 @@ pub async fn run(config: Config) -> Result<(), Error> {
         config.discord_token,
         serenity::GatewayIntents::non_privileged(),
     )
-    .event_handler(MessageCleanupHandler { bot_channel_id })
+    .event_handler(MessageCleanupHandler {
+        bot_channel_id,
+        announcements_channel_id,
+    })
     .framework(framework)
     .await?;
 

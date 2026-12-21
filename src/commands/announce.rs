@@ -64,7 +64,10 @@ impl AnnouncementColorChoice {
 
 #[poise::command(
     slash_command,
-    description_localized("en-US", "Preview and send an announcement to Discord and Minecraft")
+    description_localized(
+        "en-US",
+        "Send to Discord and Minecraft; the Discord post is deleted after 24 hours"
+    )
 )]
 pub async fn announce(
     ctx: Context<'_>,
@@ -190,7 +193,10 @@ fn announcement_embed(
 ) -> CreateEmbed {
     let mut embed = CreateEmbed::new()
         .author(CreateEmbedAuthor::new(username))
-        .description(message);
+        .description(message)
+        .footer(CreateEmbedFooter::new(
+            "This announcement is automatically deleted from Discord after 24 hours.",
+        ));
     if let Some(color) = color {
         embed = embed.color(color.discord_color());
     }
@@ -220,7 +226,7 @@ fn preview(
             false,
         )
         .footer(CreateEmbedFooter::new(
-            "Sends automatically after 3 minutes · Discord still receives the post if Minecraft is offline",
+            "Discord post deleted after 24 hours · Sends automatically after 3 minutes · Discord still receives the post if Minecraft is offline",
         ));
     CreateReply::default()
         .ephemeral(true)

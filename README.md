@@ -30,8 +30,8 @@ Set these environment variables before starting the bot:
 - `GUILD_ID` (optional): registers commands in one Discord server while testing. If omitted, commands are registered globally.
 
 Keep tokens and API keys private. Do not commit them to the repository.
-Set `ANNOUNCEMENTS_CHANNEL_ID` in Railway to the Discord channel ID. The bot needs permission to view that channel, send messages, and embed links.
-The bot updates the command-guide message on startup with its restart time, online status, version, command scope, avatar, and current slash-command instructions. If `BOT_INFO_MESSAGE_ID` is not set, it creates a guide message and prints its ID in the startup log. Pin that message and set the ID as a secret for future updates. The bot can only edit messages authored by itself. Non-bot messages in `BOT_CHANNEL_ID` are automatically deleted after one minute; the bot needs the **Manage Messages** permission in that channel.
+Set `ANNOUNCEMENTS_CHANNEL_ID` in Railway to the Discord channel ID. The bot needs permission to view that channel, send messages, embed links, and manage messages.
+The bot updates the command-guide message on startup with its restart time, online status, version, command scope, avatar, and current slash-command instructions. If `BOT_INFO_MESSAGE_ID` is not set, it creates a guide message and prints its ID in the startup log. Pin that message and set the ID as a secret for future updates. The bot can only edit messages authored by itself. Non-bot messages in `BOT_CHANNEL_ID` are automatically deleted after one minute; all messages in `ANNOUNCEMENTS_CHANNEL_ID` are deleted after 24 hours. The bot needs the **Manage Messages** permission in both channels.
 
 ## Server status
 
@@ -49,6 +49,6 @@ Locations are stored in `data/locations.json`. When running the Docker image, mo
 
 ## Announcements
 
-Use `/announce` to preview a message privately. Choose **Edit** to revise it, **Cancel** to discard it or **Send to both** to post in `ANNOUNCEMENTS_CHANNEL_ID` and Minecraft chat. The preview expires after three minutes, including time spent editing. Only the original author can confirm. A private receipt shows each delivery result separately.
+Use `/announce` to preview a message privately. Choose **Edit** to revise it, **Cancel** to discard it or **Send** to post in `ANNOUNCEMENTS_CHANNEL_ID` and Minecraft chat. Discord announcements display a notice that they are automatically deleted after 24 hours. The preview expires after three minutes, including time spent editing. Only the original author can confirm. A private receipt shows each delivery result separately.
 
 The message is trimmed, control characters and newlines are replaced with spaces, and its cleaned length must be 1-256 characters. The optional color can be `gold`, `aqua`, `green`, `red`, `yellow`, `white`, or `gray`; the Discord embed uses the same color. Discord replies are private. If Minecraft is offline, the message still appears in Discord and the command tells you it was sent there only.

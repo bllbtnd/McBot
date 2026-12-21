@@ -1,18 +1,96 @@
-use super::{build_command_guide, should_delete_message};
+use super::{build_command_guide, message_cleanup_delay};
 use crate::commands;
 use poise::serenity_prelude::{ChannelId, UserId};
+use std::time::Duration;
 
 #[test]
-fn cleanup_targets_only_non_bot_messages_in_the_bot_channel() {
+fn bot_channel_messages_are_deleted_only_when_the_author_is_not_a_bot() {
     let bot_channel_id = ChannelId::new(123);
+    let announcement_channel_id = ChannelId::new(789);
 
-    assert!(should_delete_message(bot_channel_id, bot_channel_id, false));
-    assert!(!should_delete_message(bot_channel_id, bot_channel_id, true));
-    assert!(!should_delete_message(
-        ChannelId::new(456),
-        bot_channel_id,
-        false
-    ));
+    assert_eq!(
+        message_cleanup_delay(
+            bot_channel_id,
+            bot_channel_id,
+            announcement_channel_id,
+            false
+        ),
+        Some(Duration::from_secs(60))
+    );
+    assert_eq!(
+        message_cleanup_delay(
+            bot_channel_id,
+            bot_channel_id,
+            announcement_channel_id,
+            true
+        ),
+        None
+    );
+}
+
+#[test]
+fn all_announcement_channel_messages_are_deleted_after_one_day() {
+    let bot_channel_id = ChannelId::new(123);
+    let announcement_channel_id = ChannelId::new(789);
+
+    for author_is_bot in [false, true] {
+        assert_eq!(
+            message_cleanup_delay(
+                announcement_channel_id,
+                bot_channel_id,
+                announcement_channel_id,
+                author_is_bot
+            ),
+            Some(Duration::from_secs(24 * 60 * 60))
+        );
+    }
+
+    assert_eq!(
+        message_cleanup_delay(
+            ChannelId::new(456),
+            bot_channel_id,
+            announcement_channel_id,
+            false
+        ),
+        None
+    );
+}
+
+#[test]
+fn bot_channel_cleanup_takes_precedence_if_channels_match() {
+    let shared_channel_id = ChannelId::new(123);
+
+    assert_eq!(
+        message_cleanup_delay(
+            shared_channel_id,
+            shared_channel_id,
+            shared_channel_id,
+            false
+        ),
+        Some(Duration::from_secs(60))
+    );
+    assert_eq!(
+        message_cleanup_delay(
+            shared_channel_id,
+            shared_channel_id,
+            shared_channel_id,
+            true
+        ),
+        Some(Duration::from_secs(24 * 60 * 60))
+    );
+}
+
+#[test]
+fn other_channels_are_not_cleaned_up() {
+    assert_eq!(
+        message_cleanup_delay(
+            ChannelId::new(456),
+            ChannelId::new(123),
+            ChannelId::new(789),
+            false
+        ),
+        None
+    );
 }
 
 #[test]
