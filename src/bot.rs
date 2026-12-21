@@ -5,8 +5,10 @@ use poise::serenity_prelude as serenity;
 use serenity::builder::{CreateEmbed, CreateEmbedFooter, CreateMessage, EditMessage};
 use std::{
     sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+const NON_BOT_MESSAGE_DELETE_DELAY: Duration = Duration::from_secs(60);
 
 pub struct BotData {
     pub trigger_app: TriggerApp,
@@ -29,6 +31,37 @@ pub async fn check_bot_channel(ctx: &Context<'_>) -> Result<bool, Error> {
     }
 
     Ok(true)
+}
+
+fn should_delete_message(
+    message_channel_id: serenity::ChannelId,
+    bot_channel_id: serenity::ChannelId,
+    author_is_bot: bool,
+) -> bool {
+    message_channel_id == bot_channel_id && !author_is_bot
+}
+
+struct MessageCleanupHandler {
+    bot_channel_id: serenity::ChannelId,
+}
+
+#[serenity::async_trait]
+impl serenity::EventHandler for MessageCleanupHandler {
+    async fn message(&self, ctx: serenity::Context, message: serenity::Message) {
+        if !should_delete_message(message.channel_id, self.bot_channel_id, message.author.bot) {
+            return;
+        }
+
+        tokio::spawn(async move {
+            tokio::time::sleep(NON_BOT_MESSAGE_DELETE_DELAY).await;
+            if let Err(error) = message.delete(&ctx).await {
+                eprintln!(
+                    "Failed to delete message {} from bot channel after the cleanup delay: {error}",
+                    message.id
+                );
+            }
+        });
+    }
 }
 
 fn build_command_guide(
@@ -259,6 +292,7 @@ pub async fn run(config: Config) -> Result<(), Error> {
         config.discord_token,
         serenity::GatewayIntents::non_privileged(),
     )
+    .event_handler(MessageCleanupHandler { bot_channel_id })
     .framework(framework)
     .await?;
 

@@ -31,7 +31,7 @@ Set these environment variables before starting the bot:
 
 Keep tokens and API keys private. Do not commit them to the repository.
 Set `ANNOUNCEMENTS_CHANNEL_ID` in Railway to the Discord channel ID. The bot needs permission to view that channel, send messages, and embed links.
-The bot updates the command-guide message on startup with its restart time, online status, version, command scope, avatar, and current slash-command instructions. If `BOT_INFO_MESSAGE_ID` is not set, it creates a guide message and prints its ID in the startup log. Pin that message and set the ID as a secret for future updates. The bot can only edit messages authored by itself.
+The bot updates the command-guide message on startup with its restart time, online status, version, command scope, avatar, and current slash-command instructions. If `BOT_INFO_MESSAGE_ID` is not set, it creates a guide message and prints its ID in the startup log. Pin that message and set the ID as a secret for future updates. The bot can only edit messages authored by itself. Non-bot messages in `BOT_CHANNEL_ID` are automatically deleted after one minute; the bot needs the **Manage Messages** permission in that channel.
 
 ## Server status
 
