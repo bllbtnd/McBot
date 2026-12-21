@@ -5,6 +5,7 @@ on:
     workflows:
       - Rust CI
       - Docker Image CI
+      - Nightly E2E CI
     types:
       - completed
 
@@ -75,7 +76,7 @@ jobs:
                 fields: [
                   {name: "Source", value: "GitHub Actions", inline: true},
                   {name: "Status", value: ($result | ascii_upcase), inline: true},
-                  {name: "Event", value: (if $event == "pull_request" then "Pull request" else "Push" end), inline: true},
+                  {name: "Event", value: (if $event == "pull_request" then "Pull request" elif $event == "schedule" then "Nightly" elif $event == "workflow_dispatch" then "Manual" else "Push" end), inline: true},
                   {name: "Commit", value: ("`" + $sha[0:7] + "`"), inline: true}
                 ],
                 footer: {text: ($repository + " · " + $workflow)}
@@ -83,6 +84,7 @@ jobs:
             }')
 
           curl --fail-with-body --silent --show-error \
+            --retry 3 --retry-delay 1 --retry-all-errors \
             --header "Content-Type: application/json" \
             --data "$payload" \
             "$DISCORD_WEBHOOK_URL"

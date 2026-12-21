@@ -1,0 +1,33 @@
+name: Nightly E2E CI
+
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-ci:
+    uses: ./.github/workflows/rust.yml
+
+  docker-ci:
+    uses: ./.github/workflows/docker-image.yml
+
+  server-lifecycle:
+    name: Test Minecraft start and idle shutdown
+    needs:
+      - rust-ci
+      - docker-ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify trigger and Minecraft lifecycle
+        env:
+          TRIGGER_APP_URL: ${{ secrets.TRIGGER_APP_URL }}
+          TRIGGER_API_KEY: ${{ secrets.TRIGGER_API_KEY }}
+        run: bash .github/scripts/nightly-e2e.sh

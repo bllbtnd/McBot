@@ -5,6 +5,7 @@ on:
     branches:
       - master
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -18,4 +19,4 @@ jobs:
         with:
           persist-credentials: false
       - name: Build the Docker image
-        run: docker build . --file Dockerfile --tag my-image-name:$(date +%s)
+        run: bash .github/scripts/retry.sh docker build . --file Dockerfile --tag "my-image-name:$(date +%s)"

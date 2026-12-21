@@ -3,6 +3,7 @@ name: Rust CI
 on:
   push:
   pull_request:
+  workflow_call:
 
 env:
   CARGO_TERM_COLOR: always
@@ -58,17 +59,17 @@ jobs:
         with:
           persist-credentials: false
       - name: Check formatting
-        run: cargo fmt --all -- --check
+        run: bash .github/scripts/retry.sh cargo fmt --all -- --check
       - name: Run Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: bash .github/scripts/retry.sh cargo clippy --locked --all-targets -- -D warnings
       - name: Build
-        run: cargo build --locked --verbose
+        run: bash .github/scripts/retry.sh cargo build --locked --verbose
       - name: Install LLVM coverage tools
-        run: rustup component add llvm-tools-preview
+        run: bash .github/scripts/retry.sh rustup component add llvm-tools-preview
       - name: Install cargo-llvm-cov
-        run: cargo install cargo-llvm-cov --locked
+        run: bash .github/scripts/retry.sh cargo install cargo-llvm-cov --locked
       - name: Run tests and check line coverage
-        run: cargo llvm-cov --locked --all-targets --fail-under-lines 50 -- --test-threads=1
+        run: bash .github/scripts/retry.sh cargo llvm-cov --locked --all-targets --fail-under-lines 50 -- --test-threads=1
 
   audit:
     name: Audit dependencies
@@ -79,6 +80,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
+        run: bash .github/scripts/retry.sh cargo install cargo-audit --locked
       - name: Check dependencies for security advisories
-        run: cargo audit
+        run: bash .github/scripts/retry.sh cargo audit
