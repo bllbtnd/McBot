@@ -229,6 +229,7 @@ pub async fn run(config: Config) -> Result<(), Error> {
             commands: vec![
                 commands::help(),
                 commands::status(),
+                commands::leaderboard(),
                 commands::announce(),
                 commands::start(),
                 commands::locations(),

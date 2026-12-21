@@ -22,6 +22,20 @@ pub struct ServerStatus {
     pub players: Vec<String>,
 }
 
+#[derive(Deserialize)]
+pub struct Leaderboard {
+    pub stat: String,
+    pub label: String,
+    pub unit: String,
+    pub entries: Vec<LeaderboardEntry>,
+}
+
+#[derive(Deserialize)]
+pub struct LeaderboardEntry {
+    pub player: String,
+    pub value: i64,
+}
+
 #[derive(Serialize)]
 struct AnnouncementRequest<'a> {
     username: &'a str,
@@ -39,6 +53,25 @@ impl TriggerApp {
 
     pub async fn status(&self) -> Result<ApiReply<ServerStatus>, Error> {
         let response = self.http_api.get("/api/status").await?;
+        let message = response_message(&response.body);
+        let data = if response.status == StatusCode::OK {
+            Some(serde_json::from_value(response.body)?)
+        } else {
+            None
+        };
+
+        Ok(ApiReply {
+            status: response.status,
+            data,
+            message,
+        })
+    }
+
+    pub async fn leaderboard(&self, stat: &str) -> Result<ApiReply<Leaderboard>, Error> {
+        let response = self
+            .http_api
+            .get(&format!("/api/leaderboard?stat={stat}"))
+            .await?;
         let message = response_message(&response.body);
         let data = if response.status == StatusCode::OK {
             Some(serde_json::from_value(response.body)?)
