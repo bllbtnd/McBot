@@ -2,7 +2,7 @@ name: Nightly E2E CI
 
 on:
   schedule:
-    - cron: "30 4 * * *"
+    - cron: "30 3 * * *"
   workflow_dispatch:
 
 permissions:
