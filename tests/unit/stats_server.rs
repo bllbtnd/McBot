@@ -1,6 +1,7 @@
 use super::{PlayerStatsStore, bind, serve};
 use reqwest::{Client, StatusCode};
 use std::{
+    collections::BTreeMap,
     env, fs,
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
@@ -80,7 +81,7 @@ async fn only_valid_updates_with_the_right_key_are_saved() {
 
     let snapshot = store.snapshot().await;
     assert_eq!(snapshot.players[0].name.as_deref(), Some("Alex"));
-    assert_eq!(snapshot.players[0].deaths, 2);
+    assert_eq!(snapshot.players[0].total("deaths"), 2);
     assert!(snapshot.updated_at > 0);
     fs::remove_dir_all(dir).unwrap();
 }
@@ -122,7 +123,13 @@ async fn run_sync_script(stats_folder: &str) {
     .unwrap();
     fs::write(
         stats.join(format!("{ALEX}.json")),
-        r#"{"stats":{"minecraft:custom":{"minecraft:mob_kills":7,"minecraft:walk_one_cm":100,"minecraft:play_time":72000}},"DataVersion":1}"#,
+        r#"{"stats":{
+            "minecraft:custom":{"minecraft:play_time":72000,"minecraft:mob_kills":7,"minecraft:player_kills":2,
+                "minecraft:damage_dealt":40,"minecraft:damage_taken":60,"minecraft:walk_one_cm":100,
+                "minecraft:sprint_one_cm":50,"minecraft:aviate_one_cm":25,"minecraft:fall_one_cm":999,
+                "minecraft:jump":8,"minecraft:fish_caught":9,"minecraft:animals_bred":10,"minecraft:traded_with_villager":11},
+            "minecraft:mined":{"minecraft:stone":20,"minecraft:diamond_ore":1,"minecraft:deepslate_diamond_ore":3},
+            "minecraft:crafted":{"minecraft:torch":4,"minecraft:stick":5}},"DataVersion":1}"#,
     )
     .unwrap();
     fs::write(
@@ -159,15 +166,28 @@ async fn run_sync_script(stats_folder: &str) {
     assert_eq!(players.len(), 2);
     assert_eq!(players[0].uuid, ALEX);
     assert_eq!(players[0].name.as_deref(), Some("Alex"));
-    assert_eq!(
-        (
-            players[0].mob_kills,
-            players[0].deaths,
-            players[0].walk_cm,
-            players[0].play_ticks
-        ),
-        (7, 0, 100, 72_000)
-    );
+    let expected = [
+        ("play_ticks", 72_000),
+        ("mob_kills", 7),
+        ("player_kills", 2),
+        ("deaths", 0),
+        ("damage_dealt", 40),
+        ("damage_taken", 60),
+        ("blocks_mined", 24),
+        ("diamond_ore_mined", 4),
+        ("items_crafted", 9),
+        ("travel_cm", 175),
+        ("walk_cm", 100),
+        ("elytra_cm", 25),
+        ("jumps", 8),
+        ("fish_caught", 9),
+        ("animals_bred", 10),
+        ("villager_trades", 11),
+    ]
+    .map(|(key, total)| (key.to_owned(), total));
+    assert_eq!(players[0].totals, BTreeMap::from(expected));
+    // A player with no stats still gets a zero for each one.
+    assert!(players[1].totals.values().all(|total| *total == 0));
     assert_eq!(players[1].name, None);
     fs::remove_dir_all(dir).unwrap();
 }

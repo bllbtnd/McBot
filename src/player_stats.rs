@@ -3,7 +3,7 @@
 use crate::Error;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     io::{self, ErrorKind},
     path::PathBuf,
 };
@@ -14,10 +14,16 @@ pub struct PlayerStats {
     pub uuid: String,
     #[serde(default)]
     pub name: Option<String>,
-    pub mob_kills: u64,
-    pub deaths: u64,
-    pub walk_cm: u64,
-    pub play_ticks: u64,
+    /// Every total the script sends, by name. A total that is missing counts as zero, so the bot
+    /// also accepts data from an older script.
+    #[serde(flatten)]
+    pub totals: BTreeMap<String, u64>,
+}
+
+impl PlayerStats {
+    pub fn total(&self, key: &str) -> u64 {
+        self.totals.get(key).copied().unwrap_or_default()
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]

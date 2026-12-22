@@ -33,13 +33,29 @@ find_stats_dir() {
 
 read_player() {
   jq -ce --arg uuid "$(basename "$1" .json)" '
+    def total: map(numbers) | add // 0;
     (.stats["minecraft:custom"] // {}) as $custom
+    | (.stats["minecraft:mined"] // {}) as $mined
     | {
         uuid: ($uuid | ascii_downcase),
+        play_ticks: ($custom["minecraft:play_time"] // $custom["minecraft:play_one_minute"] // 0),
         mob_kills: ($custom["minecraft:mob_kills"] // 0),
+        player_kills: ($custom["minecraft:player_kills"] // 0),
         deaths: ($custom["minecraft:deaths"] // 0),
+        damage_dealt: ($custom["minecraft:damage_dealt"] // 0),
+        damage_taken: ($custom["minecraft:damage_taken"] // 0),
+        blocks_mined: ([$mined[]] | total),
+        diamond_ore_mined: ([$mined["minecraft:diamond_ore", "minecraft:deepslate_diamond_ore"]] | total),
+        items_crafted: ([(.stats["minecraft:crafted"] // {})[]] | total),
+        # Every way of moving except falling.
+        travel_cm: ([$custom | to_entries[]
+          | select((.key | endswith("_one_cm")) and .key != "minecraft:fall_one_cm") | .value] | total),
         walk_cm: ($custom["minecraft:walk_one_cm"] // 0),
-        play_ticks: ($custom["minecraft:play_time"] // $custom["minecraft:play_one_minute"] // 0)
+        elytra_cm: ($custom["minecraft:aviate_one_cm"] // 0),
+        jumps: ($custom["minecraft:jump"] // 0),
+        fish_caught: ($custom["minecraft:fish_caught"] // 0),
+        animals_bred: ($custom["minecraft:animals_bred"] // 0),
+        villager_trades: ($custom["minecraft:traded_with_villager"] // 0)
       }' "$1" 2>/dev/null
 }
 

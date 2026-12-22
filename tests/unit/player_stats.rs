@@ -1,5 +1,6 @@
 use super::{PlayerStats, PlayerStatsStore, StatsSnapshot};
 use std::{
+    collections::BTreeMap,
     env, fs,
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
@@ -19,10 +20,7 @@ fn player(uuid: &str, name: Option<&str>, deaths: u64) -> PlayerStats {
     PlayerStats {
         uuid: uuid.to_owned(),
         name: name.map(str::to_owned),
-        mob_kills: 0,
-        deaths,
-        walk_cm: 0,
-        play_ticks: 0,
+        totals: BTreeMap::from([("deaths".to_owned(), deaths)]),
     }
 }
 
@@ -72,5 +70,27 @@ async fn a_damaged_file_does_not_stop_the_bot() {
     let store = PlayerStatsStore::load(&path).await.unwrap();
 
     assert!(store.snapshot().await.players.is_empty());
+    fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn data_saved_by_the_previous_version_still_loads() {
+    let path = test_path();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        &path,
+        r#"{"updated_at":100,"players":[{"uuid":"a","name":"Alex","mob_kills":1,"deaths":2,"walk_cm":3,"play_ticks":4}]}"#,
+    )
+    .unwrap();
+
+    let snapshot = PlayerStatsStore::load(&path)
+        .await
+        .unwrap()
+        .snapshot()
+        .await;
+
+    assert_eq!(snapshot.players[0].name.as_deref(), Some("Alex"));
+    assert_eq!(snapshot.players[0].total("deaths"), 2);
+    assert_eq!(snapshot.players[0].total("jumps"), 0);
     fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
