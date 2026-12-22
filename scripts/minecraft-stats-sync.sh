@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Runs next to the Minecraft server and sends all-time player totals to McBot.
-# McBot serves this file, and the Minecraft server downloads it each time it starts.
+# McBot serves this file. The Minecraft server downloads it at each start, and the script
+# replaces itself while running when McBot has a different version.
 # It only reads the world's files. Setup steps are in the README under "Leaderboard".
 
 data_dir="${STATS_DATA_DIR:-/data}"
 interval="${STATS_SYNC_INTERVAL:-300}"
 last_message=""
+current_script=""
 # A space or line break copied along with the key would make every request fail.
 STATS_SYNC_KEY="${STATS_SYNC_KEY//[[:space:]]/}"
 
@@ -100,6 +102,25 @@ sync_stats() {
   fi
 }
 
+# Checks McBot for a different version and switches to it, so a release needs no server restart.
+update_script() {
+  local latest
+  latest=$(curl --fail --silent --max-time 15 \
+    --header "Authorization: Bearer ${STATS_SYNC_KEY}" \
+    "${STATS_SYNC_URL%/}/api/stats-script") || return 0
+  if [[ -z "$latest" || "$latest" == "$current_script" ]]; then
+    return 0
+  fi
+
+  if [[ -n "$current_script" ]]; then
+    # Keep the working version if the new one cannot be read as a script.
+    bash -n <<<"$latest" 2>/dev/null || return 0
+    log "Updating to the new version from McBot."
+    exec bash -c "$latest"
+  fi
+  current_script="$latest"
+}
+
 main() {
   if [[ -z "$STATS_SYNC_URL" || -z "$STATS_SYNC_KEY" ]]; then
     log "STATS_SYNC_URL and STATS_SYNC_KEY must be set. Stats will not be sent."
@@ -107,6 +128,7 @@ main() {
   fi
 
   while true; do
+    update_script
     if sync_stats; then
       sleep "$interval"
     else

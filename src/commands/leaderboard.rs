@@ -15,8 +15,11 @@ const TICKS_PER_HOUR: f64 = 72_000.0;
 const CENTIMETERS_PER_KILOMETER: f64 = 100_000.0;
 // Minecraft stores damage in tenths of a health point, and one heart is two health points.
 const DAMAGE_PER_HEART: f64 = 20.0;
-const MAX_ENTRIES: usize = 20;
-const MAX_OVERVIEW_ENTRIES: usize = 3;
+const OVERVIEW_ENTRIES: usize = 10;
+// Discord allows 6,000 characters in a message and 4,096 in a description. These leave room for
+// the title, update time and footer.
+const MAX_FIELDS_LENGTH: usize = 5_700;
+const MAX_LIST_LENGTH: usize = 4_000;
 const COLOR: u32 = 0xf4af49;
 
 // Discord allows at most 25 choices in a command and 25 fields in a message.
@@ -131,24 +134,26 @@ impl LeaderboardStat {
 )]
 pub async fn leaderboard(
     ctx: Context<'_>,
-    #[description = "Show the top 20 for one statistic (leave empty to see them all)"] stat: Option<
-        LeaderboardStat,
-    >,
+    #[description = "Rank every player by one statistic (leave empty to see them all)"]
+    stat: Option<LeaderboardStat>,
 ) -> Result<(), Error> {
     if !check_bot_channel(&ctx).await? {
         return Ok(());
     }
 
     let snapshot = ctx.data().player_stats.snapshot().await;
-    let embed = if snapshot.players.is_empty() {
-        no_data_embed()
+    let embeds = if snapshot.players.is_empty() {
+        vec![no_data_embed()]
     } else if let Some(stat) = stat {
-        stat_embed(stat, &snapshot)
+        stat_embeds(stat, &snapshot)
     } else {
-        overview_embed(&snapshot)
+        overview_embeds(&snapshot)
     };
-    ctx.send(CreateReply::default().ephemeral(true).embed(embed))
-        .await?;
+    // Each part goes in its own message because the size limit covers all embeds in a message.
+    for embed in embeds {
+        ctx.send(CreateReply::default().ephemeral(true).embed(embed))
+            .await?;
+    }
     Ok(())
 }
 
@@ -161,59 +166,112 @@ fn no_data_embed() -> CreateEmbed {
         .color(0xee6268)
 }
 
-/// Shows the best players of every statistic in one message.
-fn overview_embed(snapshot: &StatsSnapshot) -> CreateEmbed {
-    let fields = LeaderboardStat::ALL.map(|stat| {
-        (
-            stat.title(),
-            ranking(stat, snapshot, MAX_OVERVIEW_ENTRIES),
-            true,
-        )
+/// Shows the best players of every statistic.
+fn overview_embeds(snapshot: &StatsSnapshot) -> Vec<CreateEmbed> {
+    let fields = LeaderboardStat::ALL
+        .iter()
+        .map(|stat| {
+            let mut lines = ranking(*stat, snapshot);
+            lines.truncate(OVERVIEW_ENTRIES);
+            (stat.title(), lines.join("\n"))
+        })
+        .collect();
+    let pages = split_by_length(fields, MAX_FIELDS_LENGTH, |(title, ranking)| {
+        text_length(title) + text_length(ranking)
     });
 
-    CreateEmbed::new()
-        .title("🏆 All-Time Leaderboards")
-        .description(format!("Updated <t:{}:R>", snapshot.updated_at))
-        .fields(fields)
-        .color(COLOR)
-        .footer(CreateEmbedFooter::new(
-            "Top 3 of each. Choose a stat in /leaderboard to see its top 20.",
-        ))
+    let page_count = pages.len();
+    pages
+        .into_iter()
+        .enumerate()
+        .map(|(index, fields)| {
+            CreateEmbed::new()
+                .title(page_title("🏆 All-Time Leaderboards", index, page_count))
+                .description(update_time(snapshot))
+                .fields(
+                    fields
+                        .into_iter()
+                        .map(|(title, ranking)| (title, ranking, true)),
+                )
+                .color(COLOR)
+                .footer(CreateEmbedFooter::new(
+                    "Top 10 of each. Choose a stat in /leaderboard to see every player.",
+                ))
+        })
+        .collect()
 }
 
-fn stat_embed(stat: LeaderboardStat, snapshot: &StatsSnapshot) -> CreateEmbed {
-    CreateEmbed::new()
-        .title(stat.title())
-        .description(format!(
-            "{}\n\nUpdated <t:{}:R>",
-            ranking(stat, snapshot, MAX_ENTRIES),
-            snapshot.updated_at
-        ))
-        .color(COLOR)
-        .footer(CreateEmbedFooter::new("All-time totals"))
+/// Shows every player for one statistic.
+fn stat_embeds(stat: LeaderboardStat, snapshot: &StatsSnapshot) -> Vec<CreateEmbed> {
+    let pages = split_by_length(ranking(stat, snapshot), MAX_LIST_LENGTH, |line| {
+        text_length(line) + 1
+    });
+
+    let page_count = pages.len();
+    pages
+        .into_iter()
+        .enumerate()
+        .map(|(index, lines)| {
+            CreateEmbed::new()
+                .title(page_title(stat.title(), index, page_count))
+                .description(format!("{}\n\n{}", lines.join("\n"), update_time(snapshot)))
+                .color(COLOR)
+                .footer(CreateEmbedFooter::new("All-time totals"))
+        })
+        .collect()
 }
 
-fn ranking(stat: LeaderboardStat, snapshot: &StatsSnapshot, limit: usize) -> String {
+/// Returns one line per player, best first. Players at zero are listed last.
+fn ranking(stat: LeaderboardStat, snapshot: &StatsSnapshot) -> Vec<String> {
     let mut ranked = snapshot
         .players
         .iter()
         .map(|player| (player.total(stat.key()), display_name(player)))
-        .filter(|(value, _)| *value > 0)
         .collect::<Vec<_>>();
-    if ranked.is_empty() {
-        return "Nobody yet".to_owned();
+    if ranked.iter().all(|(value, _)| *value == 0) {
+        return vec!["Nobody yet".to_owned()];
     }
 
     ranked.sort_by_key(|(value, name)| (Reverse(*value), name.to_lowercase()));
     ranked
         .iter()
-        .take(limit)
         .enumerate()
         .map(|(index, (value, name))| {
             format!("**{}.** `{name}` — {}", index + 1, stat.format(*value))
         })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect()
+}
+
+fn split_by_length<T>(items: Vec<T>, limit: usize, length: impl Fn(&T) -> usize) -> Vec<Vec<T>> {
+    let mut pages = vec![Vec::new()];
+    let mut used = 0;
+    for item in items {
+        let item_length = length(&item);
+        if used > 0 && used + item_length > limit {
+            pages.push(Vec::new());
+            used = 0;
+        }
+        used += item_length;
+        pages.last_mut().expect("there is always a page").push(item);
+    }
+    pages
+}
+
+// Emoji can count as several characters, so measure the text the way Discord's clients do.
+fn text_length(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+fn page_title(title: &str, index: usize, page_count: usize) -> String {
+    if page_count == 1 {
+        title.to_owned()
+    } else {
+        format!("{title} ({}/{page_count})", index + 1)
+    }
+}
+
+fn update_time(snapshot: &StatsSnapshot) -> String {
+    format!("Updated <t:{}:R>", snapshot.updated_at)
 }
 
 fn group_digits(value: u64) -> String {

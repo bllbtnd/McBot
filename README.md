@@ -47,11 +47,11 @@ When the server is offline, **Start server** appears next to **Refresh**. The bu
 
 ## Leaderboard
 
-Use `/leaderboard` to see the top 3 players for every statistic in one message. Choose a statistic to see its top 20 instead. Replies are private.
+Use `/leaderboard` to see the top 10 players for every statistic. Choose a statistic to rank every player instead. Replies are private, and long ones are split into several messages to fit Discord's size limit.
 
 The statistics are play time, mob kills, player kills, deaths, damage dealt, damage taken, blocks mined, diamond ore mined, items crafted, distance travelled, distance walked, elytra distance, jumps, fish caught, animals bred and villager trades. Distance travelled adds up every way of moving except falling. Damage is shown in hearts, and Minecraft only counts melee attacks as damage dealt. Items crafted includes smelted items.
 
-To add a statistic, send its total from `scripts/minecraft-stats-sync.sh` and add it to `LeaderboardStat` in `src/commands/leaderboard.rs`. It appears after the bot is released and the Minecraft server has started again. Discord allows at most 25.
+To add a statistic, send its total from `scripts/minecraft-stats-sync.sh` and add it to `LeaderboardStat` in `src/commands/leaderboard.rs`. It appears within about five minutes of the bot's release, or at the next server start if the server is off. Discord allows at most 25.
 
 Totals come from the stats files Minecraft keeps for every player who has joined the world, so they are all-time and include offline players. A script next to the Minecraft server sends them to the bot when the server starts and every five minutes after that. The bot saves the latest copy in `data/player_stats.json`, so the command also works while the server is offline. A player whose name is no longer in the server's `usercache.json`, `whitelist.json` or `ops.json` appears as `Unknown` until they join again.
 
@@ -72,7 +72,7 @@ These steps assume the Minecraft service uses the `itzg/minecraft-server` image.
    If a start command is already set, do not replace it without checking what it does.
 4. Redeploy the Minecraft server while nobody is playing. Its log should show `[stats-sync] Sending totals for N player(s) to McBot.`
 
-The script does not need to be copied anywhere. It is built into the bot, and the Minecraft server downloads it each time it starts, so changes to `scripts/minecraft-stats-sync.sh` take effect on the first server start after a bot release. If the bot is unreachable, Minecraft still starts and the download keeps retrying.
+The script does not need to be copied anywhere. It is built into the bot, and the Minecraft server downloads it each time it starts. While running, it checks the bot for a new version every five minutes and switches to it, so a bot release does not need a server restart. If the bot is unreachable, Minecraft still starts and the download keeps retrying.
 
 To undo this, clear the custom start command and redeploy. The script only reads the world's files. Do not give McBot a public domain; the stats endpoint is meant for the private network.
 
