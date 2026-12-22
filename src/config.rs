@@ -9,6 +9,7 @@ pub struct Config {
     pub trigger_api_key: String,
     pub bot_channel_id: u64,
     pub announcements_channel_id: u64,
+    pub hotline_channel_id: u64,
     pub bot_info_message_id: Option<u64>,
     pub guild_id: Option<u64>,
 }
@@ -28,6 +29,7 @@ impl Config {
         let trigger_api_key = required_env("TRIGGER_API_KEY", &mut lookup)?;
         let bot_channel_id = required_id("BOT_CHANNEL_ID", &mut lookup)?;
         let announcements_channel_id = required_id("ANNOUNCEMENTS_CHANNEL_ID", &mut lookup)?;
+        let hotline_channel_id = required_id("HOTLINE_CHANNEL_ID", &mut lookup)?;
         let bot_info_message_id = optional_id("BOT_INFO_MESSAGE_ID", &mut lookup)?;
         let guild_id = optional_id("GUILD_ID", &mut lookup)?;
 
@@ -37,6 +39,7 @@ impl Config {
             trigger_api_key,
             bot_channel_id,
             announcements_channel_id,
+            hotline_channel_id,
             bot_info_message_id,
             guild_id,
         })

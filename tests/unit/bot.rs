@@ -1,6 +1,9 @@
-use super::{build_command_guide, message_cleanup_delay};
+use super::{
+    HOTLINE_THREAD_GUIDE, HotlineCleanupDecision, HotlineThreadRegistry, HotlineTimerEvent,
+    build_command_guide, has_admin_permission, message_cleanup_delay, wait_for_hotline_cleanup,
+};
 use crate::commands;
-use poise::serenity_prelude::{ChannelId, UserId};
+use poise::serenity_prelude::{ChannelId, Permissions, UserId};
 use std::time::Duration;
 
 #[test]
@@ -91,6 +94,106 @@ fn other_channels_are_not_cleaned_up() {
         ),
         None
     );
+}
+
+#[tokio::test]
+async fn hotline_thread_expires_after_inactivity() {
+    let (_event_sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+
+    assert_eq!(
+        wait_for_hotline_cleanup(&mut events, Duration::from_millis(10)).await,
+        HotlineCleanupDecision::Delete
+    );
+}
+
+#[tokio::test]
+async fn hotline_activity_resets_the_inactivity_timer() {
+    let (event_sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let timer = tokio::spawn(async move {
+        wait_for_hotline_cleanup(&mut events, Duration::from_millis(300)).await
+    });
+
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    event_sender.send(HotlineTimerEvent::Activity).unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    assert!(!timer.is_finished());
+    assert_eq!(timer.await.unwrap(), HotlineCleanupDecision::Delete);
+}
+
+#[tokio::test]
+async fn eyes_pause_cleanup_and_removing_them_restarts_the_timer() {
+    let (event_sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let timer = tokio::spawn(async move {
+        wait_for_hotline_cleanup(&mut events, Duration::from_millis(120)).await
+    });
+
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    event_sender.send(HotlineTimerEvent::Pause).unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(!timer.is_finished());
+
+    event_sender.send(HotlineTimerEvent::Resume).unwrap();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert!(!timer.is_finished());
+    assert_eq!(timer.await.unwrap(), HotlineCleanupDecision::Delete);
+}
+
+#[tokio::test]
+async fn checkmark_resolves_a_hotline_thread_immediately() {
+    let (event_sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let timer = tokio::spawn(async move {
+        wait_for_hotline_cleanup(&mut events, Duration::from_secs(24 * 60 * 60)).await
+    });
+
+    event_sender.send(HotlineTimerEvent::Resolve).unwrap();
+
+    assert_eq!(timer.await.unwrap(), HotlineCleanupDecision::Delete);
+}
+
+#[test]
+fn only_administrators_can_control_hotline_deletion_with_reactions() {
+    assert!(has_admin_permission(Permissions::ADMINISTRATOR));
+    assert!(!has_admin_permission(Permissions::MANAGE_MESSAGES));
+}
+
+#[test]
+fn only_the_last_admin_eyes_reaction_resumes_cleanup() {
+    let thread_id = ChannelId::new(1);
+    let starter_id = poise::serenity_prelude::MessageId::new(2);
+    let first_admin = UserId::new(3);
+    let second_admin = UserId::new(4);
+    let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let mut registry = HotlineThreadRegistry::default();
+    registry.insert(thread_id, starter_id, events);
+
+    let pause = registry.add_eyes_reaction(starter_id, first_admin).unwrap();
+    pause.send(HotlineTimerEvent::Pause).unwrap();
+    assert_eq!(receiver.try_recv(), Ok(HotlineTimerEvent::Pause));
+    assert!(
+        registry
+            .add_eyes_reaction(starter_id, second_admin)
+            .is_none()
+    );
+    assert!(
+        registry
+            .remove_eyes_reaction(starter_id, first_admin)
+            .is_none()
+    );
+
+    let resume = registry
+        .remove_eyes_reaction(starter_id, second_admin)
+        .unwrap();
+    resume.send(HotlineTimerEvent::Resume).unwrap();
+    assert_eq!(receiver.try_recv(), Ok(HotlineTimerEvent::Resume));
+}
+
+#[test]
+fn hotline_thread_guide_explains_reports_images_and_expiration() {
+    assert!(HOTLINE_THREAD_GUIDE.contains("what is broken or down"));
+    assert!(HOTLINE_THREAD_GUIDE.contains("attach screenshots"));
+    assert!(HOTLINE_THREAD_GUIDE.contains("Discord's Administrator permission"));
+    assert!(HOTLINE_THREAD_GUIDE.contains("deleted after 24 hours"));
 }
 
 #[test]

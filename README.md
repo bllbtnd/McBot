@@ -26,12 +26,14 @@ Set these environment variables before starting the bot:
 - `TRIGGER_API_KEY`: the API key used to authenticate with the trigger app.
 - `BOT_CHANNEL_ID`: the only Discord channel where the bot accepts slash commands.
 - `ANNOUNCEMENTS_CHANNEL_ID`: the Discord channel where `/announce` posts every announcement.
+- `HOTLINE_CHANNEL_ID`: the text channel where each human post starts a hotline thread.
 - `BOT_INFO_MESSAGE_ID` (optional for first startup): the ID of the bot-authored message in `BOT_CHANNEL_ID` that contains the command guide.
 - `GUILD_ID` (optional): registers commands in one Discord server while testing. If omitted, commands are registered globally.
 
 Keep tokens and API keys private. Do not commit them to the repository.
-Set `ANNOUNCEMENTS_CHANNEL_ID` in Railway to the Discord channel ID. The bot needs permission to view that channel, send messages, embed links, and manage messages.
+Set `ANNOUNCEMENTS_CHANNEL_ID` and `HOTLINE_CHANNEL_ID` in Railway to their Discord channel IDs. The bot needs permission to view the announcement channel, send messages, embed links, and manage messages.
 The bot updates the command-guide message on startup with its restart time, online status, version, command scope, avatar, and current slash-command instructions. If `BOT_INFO_MESSAGE_ID` is not set, it creates a guide message and prints its ID in the startup log. Pin that message and set the ID as a secret for future updates. The bot can only edit messages authored by itself. Non-bot messages in `BOT_CHANNEL_ID` are automatically deleted after one minute; all messages in `ANNOUNCEMENTS_CHANNEL_ID` are deleted after 24 hours. The bot needs the **Manage Messages** permission in both channels.
+In `HOTLINE_CHANNEL_ID`, every human post gets a thread with reporting instructions. Human replies reset the inactivity timer; the thread and original post are deleted after 24 hours without a human reply. People can attach screenshots and other images. On the original post, only members with Discord's **Administrator** permission can react ✅ to delete the thread immediately or 👀 to pause deletion; removing the last admin 👀 resets the 24-hour timer. Other emoji reactions are ignored. The bot needs View Channel, Read Message History, Create Public Threads, Send Messages in Threads, Manage Threads, and Manage Messages in this channel.
 
 ## Server status
 

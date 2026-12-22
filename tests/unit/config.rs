@@ -16,6 +16,7 @@ const REQUIRED_VALUES: &[(&str, &str)] = &[
     ("TRIGGER_API_KEY", "trigger-key"),
     ("BOT_CHANNEL_ID", "123"),
     ("ANNOUNCEMENTS_CHANNEL_ID", "456"),
+    ("HOTLINE_CHANNEL_ID", "789"),
 ];
 
 #[test]
@@ -27,6 +28,7 @@ fn loads_required_values_and_leaves_optional_ids_empty() {
     assert_eq!(config.trigger_api_key, "trigger-key");
     assert_eq!(config.bot_channel_id, 123);
     assert_eq!(config.announcements_channel_id, 456);
+    assert_eq!(config.hotline_channel_id, 789);
     assert_eq!(config.bot_info_message_id, None);
     assert_eq!(config.guild_id, None);
 }
@@ -44,9 +46,9 @@ fn loads_optional_ids_when_present() {
 
 #[test]
 fn reports_the_name_of_a_missing_required_value() {
-    let error = config_from_values(&REQUIRED_VALUES[..4]).err().unwrap();
+    let error = config_from_values(&REQUIRED_VALUES[..5]).err().unwrap();
 
-    assert!(error.to_string().contains("ANNOUNCEMENTS_CHANNEL_ID"));
+    assert!(error.to_string().contains("HOTLINE_CHANNEL_ID"));
 }
 
 #[test]
