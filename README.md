@@ -59,15 +59,16 @@ These steps assume the Minecraft service uses the `itzg/minecraft-server` image.
 2. On the **minecraft-server** service, add these variables:
    - `STATS_SYNC_KEY`: `${{McBot.STATS_SYNC_KEY}}`
    - `STATS_SYNC_URL`: `http://${{McBot.RAILWAY_PRIVATE_DOMAIN}}:8080`
-   - `STATS_SYNC_SCRIPT`: the full contents of `scripts/minecraft-stats-sync.sh`
 3. On the **minecraft-server** service, open **Settings → Deploy** and set **Custom Start Command** to:
 
    ```
-   /bin/bash -c "bash <(printenv STATS_SYNC_SCRIPT) & exec /image/scripts/start"
+   /bin/bash -c "curl -fsS -m 15 --retry 1000 --retry-delay 30 --retry-all-errors --oauth2-bearer $STATS_SYNC_KEY $STATS_SYNC_URL/api/stats-script | bash & exec /image/scripts/start"
    ```
 
    If a start command is already set, do not replace it without checking what it does.
 4. Redeploy the Minecraft server while nobody is playing. Its log should show `[stats-sync] Sending totals for N player(s) to McBot.`
+
+The script does not need to be copied anywhere. It is built into the bot, and the Minecraft server downloads it each time it starts, so changes to `scripts/minecraft-stats-sync.sh` take effect on the first server start after a bot release. If the bot is unreachable, Minecraft still starts and the download keeps retrying.
 
 To undo this, clear the custom start command and redeploy. The script only reads the world's files. Do not give McBot a public domain; the stats endpoint is meant for the private network.
 

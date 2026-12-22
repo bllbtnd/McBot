@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Runs next to the Minecraft server and sends all-time player totals to McBot.
+# McBot serves this file, and the Minecraft server downloads it each time it starts.
 # It only reads the world's files. Setup steps are in the README under "Leaderboard".
 
 data_dir="${STATS_DATA_DIR:-/data}"
@@ -81,15 +82,20 @@ sync_stats() {
   fi
 }
 
-if [[ -z "$STATS_SYNC_URL" || -z "$STATS_SYNC_KEY" ]]; then
-  log "STATS_SYNC_URL and STATS_SYNC_KEY must be set. Stats will not be sent."
-  exit 1
-fi
-
-while true; do
-  if sync_stats; then
-    sleep "$interval"
-  else
-    sleep 30
+main() {
+  if [[ -z "$STATS_SYNC_URL" || -z "$STATS_SYNC_KEY" ]]; then
+    log "STATS_SYNC_URL and STATS_SYNC_KEY must be set. Stats will not be sent."
+    exit 1
   fi
-done
+
+  while true; do
+    if sync_stats; then
+      sleep "$interval"
+    else
+      sleep 30
+    fi
+  done
+}
+
+# Called on the last line so a download that was cut off runs nothing.
+main

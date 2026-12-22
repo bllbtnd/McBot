@@ -2,6 +2,7 @@ use super::{PlayerStatsStore, bind, serve};
 use reqwest::{Client, StatusCode};
 use std::{
     env, fs,
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
@@ -59,6 +60,16 @@ async fn only_valid_updates_with_the_right_key_are_saved() {
     );
     assert_eq!(put(&url, "", update).await, StatusCode::UNAUTHORIZED);
     assert!(store.snapshot().await.players.is_empty());
+    let script_url = format!("{url}/api/stats-script");
+    let refused = reqwest::get(&script_url).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    let served = Client::new()
+        .get(&script_url)
+        .bearer_auth(KEY)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(served.text().await.unwrap(), super::SYNC_SCRIPT);
 
     assert_eq!(put(&url, KEY, update).await, StatusCode::NO_CONTENT);
     assert_eq!(
@@ -83,6 +94,18 @@ async fn listener_accepts_ipv4_connections() {
         .await
         .unwrap();
     drop(listener);
+}
+
+/// Reads the documented start command, replacing only the Minecraft server itself.
+fn documented_start_command() -> String {
+    let readme = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/README.md")).unwrap();
+    let command = readme
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("/bin/bash -c \""))
+        .and_then(|line| line.strip_suffix('"'))
+        .unwrap();
+    assert!(command.contains("exec /image/scripts/start"));
+    command.replace("exec /image/scripts/start", "exec sleep 30")
 }
 
 async fn run_sync_script(stats_folder: &str) {
@@ -110,10 +133,9 @@ async fn run_sync_script(stats_folder: &str) {
     fs::write(stats.join("broken.json"), "{\"stats\":").unwrap();
 
     let mut script = Command::new("bash")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/scripts/minecraft-stats-sync.sh"
-        ))
+        .arg("-c")
+        .arg(documented_start_command())
+        .process_group(0)
         .env("STATS_DATA_DIR", &data)
         .env("STATS_SYNC_URL", &url)
         .env("STATS_SYNC_KEY", KEY)
@@ -126,7 +148,11 @@ async fn run_sync_script(stats_folder: &str) {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    script.kill().unwrap();
+    // The sender runs in the background, so stop the whole group this test started.
+    Command::new("kill")
+        .args(["--", &format!("-{}", script.id())])
+        .status()
+        .unwrap();
     script.wait().unwrap();
 
     let players = store.snapshot().await.players;

@@ -1,4 +1,4 @@
-//! Receives player totals from the Minecraft server over the private network.
+//! Gives the Minecraft server its stats script and receives player totals from it.
 
 use crate::{
     Error,
@@ -10,7 +10,7 @@ use axum::{
     http::{StatusCode, header::AUTHORIZATION},
     middleware::{self, Next},
     response::Response,
-    routing::put,
+    routing::{get, put},
 };
 use serde::Deserialize;
 use std::{
@@ -19,6 +19,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::net::TcpListener;
+
+// Built into the bot so a release also updates the script the Minecraft server runs.
+const SYNC_SCRIPT: &str = include_str!("../scripts/minecraft-stats-sync.sh");
 
 #[derive(Clone)]
 struct ServerState {
@@ -50,6 +53,7 @@ pub async fn serve(
     };
     let app = Router::new()
         .route("/api/player-stats", put(update_stats))
+        .route("/api/stats-script", get(|| async { SYNC_SCRIPT }))
         .layer(middleware::from_fn_with_state(state.clone(), authorize))
         .with_state(state);
     axum::serve(listener, app).await?;
