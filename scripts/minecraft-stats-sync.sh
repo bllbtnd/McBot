@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Runs next to the Minecraft server and sends all-time player totals to McBot.
+# It only reads the world's files. Setup steps are in the README under "Leaderboard".
+
+data_dir="${STATS_DATA_DIR:-/data}"
+interval="${STATS_SYNC_INTERVAL:-300}"
+last_message=""
+
+# Repeated messages are skipped so the server log stays readable.
+log() {
+  if [[ "$1" != "$last_message" ]]; then
+    echo "[stats-sync] $1"
+    last_message="$1"
+  fi
+}
+
+find_stats_dir() {
+  local level dir
+  level=$(sed -n 's/^level-name=//p' "$data_dir/server.properties" 2>/dev/null | tr -d '\r' | tail -n 1)
+  level="${level:-world}"
+  # Minecraft 26.1 moved the files from stats to players/stats.
+  for dir in "$data_dir/$level/players/stats" "$data_dir/$level/stats"; do
+    if compgen -G "$dir/*.json" >/dev/null; then
+      echo "$dir"
+      return 0
+    fi
+  done
+  return 1
+}
+
+read_player() {
+  jq -ce --arg uuid "$(basename "$1" .json)" '
+    (.stats["minecraft:custom"] // {}) as $custom
+    | {
+        uuid: ($uuid | ascii_downcase),
+        mob_kills: ($custom["minecraft:mob_kills"] // 0),
+        deaths: ($custom["minecraft:deaths"] // 0),
+        walk_cm: ($custom["minecraft:walk_one_cm"] // 0),
+        play_ticks: ($custom["minecraft:play_time"] // $custom["minecraft:play_one_minute"] // 0)
+      }' "$1" 2>/dev/null
+}
+
+read_all_players() {
+  local file
+  for file in "$1"/*.json; do
+    # A file can be caught halfway through a save, so try it once more.
+    read_player "$file" || { sleep 1; read_player "$file"; } ||
+      echo "[stats-sync] Skipped unreadable file $(basename "$file")" >&2
+  done
+}
+
+read_names() {
+  local file
+  for file in whitelist.json ops.json usercache.json; do
+    jq -c '.[] | select(.uuid and .name) | {key: (.uuid | ascii_downcase), value: .name}' \
+      "$data_dir/$file" 2>/dev/null
+  done | jq -s 'from_entries'
+}
+
+sync_stats() {
+  local stats_dir payload error
+  if ! stats_dir=$(find_stats_dir); then
+    log "No player stats files found in $data_dir yet."
+    return 1
+  fi
+
+  payload=$(read_all_players "$stats_dir" |
+    jq -cs --slurpfile names <(read_names) \
+      '{players: map(. + {name: $names[0][.uuid]})}') || return 1
+
+  if error=$(curl --fail --silent --show-error --max-time 15 --output /dev/null \
+    --request PUT \
+    --header "Authorization: Bearer ${STATS_SYNC_KEY}" \
+    --header "Content-Type: application/json" \
+    --data-binary @- \
+    "${STATS_SYNC_URL%/}/api/player-stats" <<<"$payload" 2>&1); then
+    log "Sending totals for $(jq '.players | length' <<<"$payload") player(s) to McBot."
+  else
+    log "Could not send stats: $error"
+    return 1
+  fi
+}
+
+if [[ -z "$STATS_SYNC_URL" || -z "$STATS_SYNC_KEY" ]]; then
+  log "STATS_SYNC_URL and STATS_SYNC_KEY must be set. Stats will not be sent."
+  exit 1
+fi
+
+while true; do
+  if sync_stats; then
+    sleep "$interval"
+  else
+    sleep 30
+  fi
+done

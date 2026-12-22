@@ -1,17 +1,19 @@
-//! Displays Minecraft scoreboard stats from the trigger app.
+//! Ranks players by the all-time totals saved from the Minecraft server.
 
 use crate::{
     Error,
     bot::{Context, check_bot_channel},
-    trigger_app::Leaderboard,
+    player_stats::{PlayerStats, StatsSnapshot},
 };
 use poise::{
     CreateReply,
     serenity_prelude::{CreateEmbed, CreateEmbedFooter},
 };
-use reqwest::StatusCode;
+use std::cmp::Reverse;
 
 const TICKS_PER_HOUR: f64 = 72_000.0;
+const CENTIMETERS_PER_KILOMETER: f64 = 100_000.0;
+const MAX_ENTRIES: usize = 20;
 
 #[derive(Clone, Copy, poise::ChoiceParameter)]
 enum LeaderboardStat {
@@ -25,19 +27,37 @@ enum LeaderboardStat {
 }
 
 impl LeaderboardStat {
-    fn key(self) -> &'static str {
+    fn label(self) -> &'static str {
         match self {
-            Self::MobKills => "mob_kills",
-            Self::Deaths => "deaths",
-            Self::WalkKm => "walk_km",
-            Self::PlayTicks => "play_ticks",
+            Self::MobKills => "Mob Kills",
+            Self::Deaths => "Deaths",
+            Self::WalkKm => "Distance Walked",
+            Self::PlayTicks => "Play Time",
+        }
+    }
+
+    fn value(self, player: &PlayerStats) -> u64 {
+        match self {
+            Self::MobKills => player.mob_kills,
+            Self::Deaths => player.deaths,
+            Self::WalkKm => player.walk_cm,
+            Self::PlayTicks => player.play_ticks,
+        }
+    }
+
+    fn format(self, value: u64) -> String {
+        match self {
+            Self::MobKills => format!("{value} kills"),
+            Self::Deaths => format!("{value} deaths"),
+            Self::WalkKm => format!("{:.2} km", value as f64 / CENTIMETERS_PER_KILOMETER),
+            Self::PlayTicks => format!("{:.2} hours", value as f64 / TICKS_PER_HOUR),
         }
     }
 }
 
 #[poise::command(
     slash_command,
-    description_localized("en-US", "Show the Minecraft scoreboard leaderboard")
+    description_localized("en-US", "Show the all-time Minecraft leaderboard")
 )]
 pub async fn leaderboard(
     ctx: Context<'_>,
@@ -47,77 +67,67 @@ pub async fn leaderboard(
         return Ok(());
     }
 
-    let stat = stat.unwrap_or(LeaderboardStat::MobKills).key();
-    let reply = ctx.data().trigger_app.leaderboard(stat).await?;
-    let embed = match (reply.status, reply.data) {
-        (StatusCode::OK, Some(leaderboard)) => leaderboard_embed(&leaderboard),
-        (StatusCode::CONFLICT, _) => error_embed(
-            "Minecraft server offline",
-            "The server is offline. Try again after it comes online.",
-        ),
-        (StatusCode::UNAUTHORIZED, _) => error_embed(
-            "Leaderboard authorization failed",
-            "The trigger app did not authorize this request. Contact a server admin.",
-        ),
-        (_, _) => error_embed(
-            "Leaderboard unavailable",
-            &format!("The leaderboard request failed: {}", reply.message),
-        ),
-    };
-
-    ctx.send(CreateReply::default().ephemeral(true).embed(embed))
-        .await?;
+    let stat = stat.unwrap_or(LeaderboardStat::MobKills);
+    let snapshot = ctx.data().player_stats.snapshot().await;
+    ctx.send(
+        CreateReply::default()
+            .ephemeral(true)
+            .embed(leaderboard_embed(stat, &snapshot)),
+    )
+    .await?;
     Ok(())
 }
 
-fn leaderboard_embed(leaderboard: &Leaderboard) -> CreateEmbed {
-    let unit = if leaderboard.stat == "play_ticks" {
-        "hours"
-    } else {
-        &leaderboard.unit
-    };
-    let entries = if leaderboard.entries.is_empty() {
+fn leaderboard_embed(stat: LeaderboardStat, snapshot: &StatsSnapshot) -> CreateEmbed {
+    if snapshot.players.is_empty() {
+        return CreateEmbed::new()
+            .title("No player stats received yet")
+            .description(
+                "The Minecraft server has not sent its stats to the bot. They arrive shortly after the server starts.",
+            )
+            .color(0xee6268);
+    }
+
+    let mut ranked = snapshot
+        .players
+        .iter()
+        .map(|player| (stat.value(player), display_name(player)))
+        .filter(|(value, _)| *value > 0)
+        .collect::<Vec<_>>();
+    ranked.sort_by_key(|(value, name)| (Reverse(*value), name.to_lowercase()));
+
+    let entries = if ranked.is_empty() {
         "No recorded stats yet.".to_owned()
     } else {
-        leaderboard
-            .entries
+        ranked
             .iter()
+            .take(MAX_ENTRIES)
             .enumerate()
-            .map(|(index, entry)| {
-                format!(
-                    "**{}.** `{}` — {}",
-                    index + 1,
-                    entry.player.replace('`', "'"),
-                    leaderboard_value(&leaderboard.stat, entry.value, &leaderboard.unit)
-                )
+            .map(|(index, (value, name))| {
+                format!("**{}.** `{name}` — {}", index + 1, stat.format(*value))
             })
             .collect::<Vec<_>>()
             .join("\n")
     };
 
     CreateEmbed::new()
-        .title(format!("🏆 {}", leaderboard.label))
-        .description(entries)
+        .title(format!("🏆 {}", stat.label()))
+        .description(format!(
+            "{entries}\n\nUpdated <t:{}:R>",
+            snapshot.updated_at
+        ))
         .color(0xf4af49)
-        .footer(CreateEmbedFooter::new(format!(
-            "Stat: {} · {}",
-            leaderboard.stat, unit
-        )))
+        .footer(CreateEmbedFooter::new("All-time totals"))
 }
 
-fn leaderboard_value(stat: &str, value: i64, unit: &str) -> String {
-    if stat == "play_ticks" {
-        format!("{:.2} hours", value as f64 / TICKS_PER_HOUR)
-    } else {
-        format!("{value} {unit}")
+fn display_name(player: &PlayerStats) -> String {
+    match &player.name {
+        Some(name) => name.replace('`', "'"),
+        None => format!(
+            "Unknown ({})",
+            player.uuid.chars().take(8).collect::<String>()
+        ),
     }
-}
-
-fn error_embed(title: &str, description: &str) -> CreateEmbed {
-    CreateEmbed::new()
-        .title(title)
-        .description(description)
-        .color(0xee6268)
 }
 
 #[cfg(test)]

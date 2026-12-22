@@ -5,7 +5,9 @@ mod commands;
 mod config;
 mod hotline_store;
 mod location_store;
+mod player_stats;
 mod services;
+mod stats_server;
 mod tools;
 mod trigger_app;
 

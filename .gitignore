@@ -1,6 +1,7 @@
 /target
 .idea
 /data/locations.json
+/data/player_stats.json
 .env
 .env.*
 !.env.example

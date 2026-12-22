@@ -31,6 +31,8 @@ fn loads_required_values_and_leaves_optional_ids_empty() {
     assert_eq!(config.hotline_channel_id, 789);
     assert_eq!(config.bot_info_message_id, None);
     assert_eq!(config.guild_id, None);
+    assert_eq!(config.stats_sync_key, None);
+    assert_eq!(config.stats_sync_port, 8080);
 }
 
 #[test]
@@ -60,4 +62,21 @@ fn rejects_invalid_channel_and_optional_ids() {
     let mut invalid_optional = REQUIRED_VALUES.to_vec();
     invalid_optional.push(("GUILD_ID", "not-a-number"));
     assert!(config_from_values(&invalid_optional).is_err());
+}
+
+#[test]
+fn loads_stats_sync_settings_and_treats_a_blank_key_as_missing() {
+    let mut values = REQUIRED_VALUES.to_vec();
+    values.extend([("STATS_SYNC_KEY", "stats-key"), ("STATS_SYNC_PORT", "9000")]);
+    let config = config_from_values(&values).unwrap();
+    assert_eq!(config.stats_sync_key.as_deref(), Some("stats-key"));
+    assert_eq!(config.stats_sync_port, 9000);
+
+    let mut blank_key = REQUIRED_VALUES.to_vec();
+    blank_key.push(("STATS_SYNC_KEY", " "));
+    assert_eq!(config_from_values(&blank_key).unwrap().stats_sync_key, None);
+
+    let mut invalid_port = REQUIRED_VALUES.to_vec();
+    invalid_port.push(("STATS_SYNC_PORT", "70000"));
+    assert!(config_from_values(&invalid_port).is_err());
 }
