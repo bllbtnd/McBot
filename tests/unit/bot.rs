@@ -104,6 +104,8 @@ async fn hotline_thread_expires_after_inactivity() {
         wait_for_hotline_cleanup(
             &mut events,
             false,
+            false,
+            Duration::from_millis(10),
             Duration::from_millis(10),
             Duration::from_millis(10),
         )
@@ -119,8 +121,10 @@ async fn hotline_activity_resets_the_inactivity_timer() {
         wait_for_hotline_cleanup(
             &mut events,
             false,
+            false,
             Duration::from_millis(300),
             Duration::from_millis(300),
+            Duration::from_millis(30),
         )
         .await
     });
@@ -140,8 +144,10 @@ async fn eyes_pause_cleanup_and_removing_them_restarts_the_timer() {
         wait_for_hotline_cleanup(
             &mut events,
             false,
+            false,
             Duration::from_millis(120),
             Duration::from_millis(120),
+            Duration::from_millis(30),
         )
         .await
     });
@@ -161,7 +167,15 @@ async fn eyes_pause_cleanup_and_removing_them_restarts_the_timer() {
 async fn restored_paused_hotline_waits_until_resumed() {
     let (event_sender, mut events) = tokio::sync::mpsc::unbounded_channel();
     let timer = tokio::spawn(async move {
-        wait_for_hotline_cleanup(&mut events, true, Duration::ZERO, Duration::from_millis(30)).await
+        wait_for_hotline_cleanup(
+            &mut events,
+            true,
+            false,
+            Duration::ZERO,
+            Duration::from_millis(30),
+            Duration::from_millis(30),
+        )
+        .await
     });
 
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -171,20 +185,44 @@ async fn restored_paused_hotline_waits_until_resumed() {
 }
 
 #[tokio::test]
-async fn checkmark_deletes_a_hotline_thread_immediately() {
+async fn checkmark_starts_the_one_hour_deletion_timer() {
     let (event_sender, mut events) = tokio::sync::mpsc::unbounded_channel();
     let timer = tokio::spawn(async move {
         wait_for_hotline_cleanup(
             &mut events,
             false,
+            false,
             Duration::from_secs(24 * 60 * 60),
             Duration::from_secs(24 * 60 * 60),
+            Duration::from_millis(30),
         )
         .await
     });
 
     event_sender.send(HotlineTimerEvent::Resolve).unwrap();
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(!timer.is_finished());
 
+    assert_eq!(timer.await.unwrap(), HotlineCleanupDecision::Delete);
+}
+
+#[tokio::test]
+async fn restored_resolved_hotline_waits_for_its_saved_deadline() {
+    let (_event_sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let timer = tokio::spawn(async move {
+        wait_for_hotline_cleanup(
+            &mut events,
+            false,
+            true,
+            Duration::from_millis(30),
+            Duration::from_millis(300),
+            Duration::from_millis(30),
+        )
+        .await
+    });
+
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(!timer.is_finished());
     assert_eq!(timer.await.unwrap(), HotlineCleanupDecision::Delete);
 }
 
@@ -216,7 +254,7 @@ fn hotline_thread_guide_explains_reports_images_and_expiration() {
     assert!(HOTLINE_THREAD_GUIDE.contains("attach screenshots"));
     assert!(HOTLINE_THREAD_GUIDE.contains("Discord's Administrator permission"));
     assert!(HOTLINE_THREAD_GUIDE.contains("deleted after 24 hours"));
-    assert!(HOTLINE_THREAD_GUIDE.contains("delete the thread and its original post immediately"));
+    assert!(HOTLINE_THREAD_GUIDE.contains("thread and its original post are deleted after 1 hour"));
     assert!(
         HOTLINE_THREAD_GUIDE.contains("Manually deleting either the thread or its original post")
     );

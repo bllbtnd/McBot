@@ -19,6 +19,10 @@ pub struct HotlineThreadRecord {
     pub paused: bool,
     pub eyes_reactors: Vec<u64>,
     pub resolved: bool,
+    #[serde(default)]
+    pub notify_owner: bool,
+    #[serde(default)]
+    pub owner_notified: bool,
 }
 
 impl HotlineThreadRecord {
@@ -31,6 +35,8 @@ impl HotlineThreadRecord {
             paused: false,
             eyes_reactors: Vec::new(),
             resolved: false,
+            notify_owner: false,
+            owner_notified: false,
         })
     }
 
@@ -211,13 +217,18 @@ impl HotlineStore {
         Ok(should_resume)
     }
 
-    pub async fn mark_resolved(&self, thread_id: u64) -> Result<bool, Error> {
+    pub async fn mark_resolved(
+        &self,
+        thread_id: u64,
+        retention: Duration,
+        notify_owner: bool,
+    ) -> Result<Option<HotlineThreadRecord>, Error> {
         let mut state = self.state.lock().await;
         let Some(current) = state.records.get(&thread_id) else {
-            return Ok(false);
+            return Ok(None);
         };
         if current.resolved {
-            return Ok(false);
+            return Ok(None);
         }
 
         let mut updated_records = state.records.clone();
@@ -226,8 +237,30 @@ impl HotlineStore {
             .expect("record was checked above");
         record.resolved = true;
         record.paused = false;
-        record.deadline_unix_ms = None;
+        record.deadline_unix_ms = Some(deadline_after(retention)?);
         record.eyes_reactors.clear();
+        record.notify_owner = notify_owner;
+        record.owner_notified = false;
+        let resolved_record = record.clone();
+        self.save(&updated_records).await?;
+        state.records = updated_records;
+        Ok(Some(resolved_record))
+    }
+
+    pub async fn mark_owner_notified(&self, thread_id: u64) -> Result<bool, Error> {
+        let mut state = self.state.lock().await;
+        let Some(current) = state.records.get(&thread_id) else {
+            return Ok(false);
+        };
+        if !current.resolved || !current.notify_owner || current.owner_notified {
+            return Ok(false);
+        }
+
+        let mut updated_records = state.records.clone();
+        updated_records
+            .get_mut(&thread_id)
+            .expect("record was checked above")
+            .owner_notified = true;
         self.save(&updated_records).await?;
         state.records = updated_records;
         Ok(true)
@@ -266,18 +299,27 @@ fn validate_record(record: &HotlineThreadRecord) -> Result<(), Error> {
         return Err(invalid_data("hotline thread IDs must be non-zero"));
     }
     if record.resolved {
-        if record.paused || record.deadline_unix_ms.is_some() || !record.eyes_reactors.is_empty() {
-            return Err(invalid_data(
-                "resolved hotline threads cannot have an active timer",
-            ));
+        if record.paused
+            || !record.eyes_reactors.is_empty()
+            || (record.owner_notified && !record.notify_owner)
+        {
+            return Err(invalid_data("resolved hotline threads cannot be paused"));
         }
     } else if record.paused {
-        if record.deadline_unix_ms.is_some() || record.eyes_reactors.is_empty() {
+        if record.deadline_unix_ms.is_some()
+            || record.eyes_reactors.is_empty()
+            || record.notify_owner
+            || record.owner_notified
+        {
             return Err(invalid_data(
                 "paused hotline threads must have active eyes reactions",
             ));
         }
-    } else if record.deadline_unix_ms.is_none() || !record.eyes_reactors.is_empty() {
+    } else if record.deadline_unix_ms.is_none()
+        || !record.eyes_reactors.is_empty()
+        || record.notify_owner
+        || record.owner_notified
+    {
         return Err(invalid_data(
             "active hotline threads must have an unpaused deadline",
         ));

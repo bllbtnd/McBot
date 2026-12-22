@@ -2,6 +2,7 @@ use super::{HotlineReservation, HotlineStore, HotlineThreadRecord};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
 };
 
 static NEXT_TEST_DIRECTORY: AtomicU64 = AtomicU64::new(0);
@@ -75,7 +76,16 @@ async fn resolved_state_is_persisted_and_frees_the_owner_for_a_new_report() {
         .await
         .unwrap();
 
-    assert!(store.mark_resolved(11).await.unwrap());
+    let resolved = store
+        .mark_resolved(11, Duration::from_secs(60 * 60), true)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(resolved.resolved);
+    assert!(resolved.notify_owner);
+    assert!(!resolved.owner_notified);
+    assert!(resolved.deadline_unix_ms.is_some());
+    assert!(store.mark_owner_notified(11).await.unwrap());
     assert_eq!(store.reserve_owner(31).await, HotlineReservation::Reserved);
     store
         .insert(HotlineThreadRecord::new(12, 22, 31).unwrap())
@@ -84,12 +94,8 @@ async fn resolved_state_is_persisted_and_frees_the_owner_for_a_new_report() {
 
     let reloaded = HotlineStore::load(&path).await.unwrap();
     assert_eq!(reloaded.records().await.len(), 2);
-    assert!(
-        reloaded
-            .records()
-            .await
-            .iter()
-            .any(|record| record.thread_id == 11 && record.resolved)
-    );
+    assert!(reloaded.records().await.iter().any(|record| {
+        record.thread_id == 11 && record.resolved && record.notify_owner && record.owner_notified
+    }));
     remove_test_directory(&directory).await;
 }

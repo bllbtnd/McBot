@@ -18,10 +18,11 @@ use std::{
 const NON_BOT_MESSAGE_DELETE_DELAY: Duration = Duration::from_secs(60);
 const ANNOUNCEMENT_DELETE_DELAY: Duration = Duration::from_hours(24);
 const HOTLINE_THREAD_DELETE_DELAY: Duration = Duration::from_secs(24 * 60 * 60);
+const HOTLINE_RESOLVED_DELETE_DELAY: Duration = Duration::from_secs(60 * 60);
 const HOTLINE_THREAD_GUIDE: &str = "**Hotline — how to report an incident**\n\
 Please describe what is broken or down, when and where it happened, what you expected, and what actually happened. Include steps to reproduce it and any error messages you saw.\n\
 You can attach screenshots or other images to your messages in this thread. Please do not share passwords, API keys, or other sensitive information.\n\
-Keep updates and follow-up questions in this thread so the incident stays together. Human replies reset the inactivity timer. On the original post, only people with Discord's Administrator permission can use ✅ or 👀; other emoji reactions are ignored. React ✅ to resolve and delete the thread and its original post immediately. Manually deleting either the thread or its original post also deletes the other. React 👀 to pause deletion; remove the last admin 👀 to restart the 24-hour timer. Otherwise, this thread and its original post are deleted after 24 hours without a human reply. Each person can have only one open hotline thread at a time.";
+Keep updates and follow-up questions in this thread so the incident stays together. Human replies reset the inactivity timer. On the original post, only people with Discord's Administrator permission can use ✅ or 👀; other emoji reactions are ignored. React ✅ to resolve the report. The report owner gets a DM, and the thread and its original post are deleted after 1 hour. Manually deleting either the thread or its original post also deletes the other. React 👀 to pause deletion; remove the last admin 👀 to restart the 24-hour timer. Otherwise, this thread and its original post are deleted after 24 hours without a human reply. Each person can have only one open hotline thread at a time.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HotlineTimerEvent {
@@ -314,8 +315,16 @@ impl serenity::EventHandler for MessageCleanupHandler {
         };
 
         if reaction_is(&reaction, "✅") {
-            match self.hotline_store.mark_resolved(thread_id.get()).await {
-                Ok(_) => send_hotline_timer_event(thread_id, sender, HotlineTimerEvent::Resolve),
+            match self
+                .hotline_store
+                .mark_resolved(thread_id.get(), HOTLINE_RESOLVED_DELETE_DELAY, true)
+                .await
+            {
+                Ok(Some(record)) => {
+                    send_hotline_timer_event(thread_id, sender, HotlineTimerEvent::Resolve);
+                    notify_resolved_owner(&ctx, &self.hotline_store, &record).await;
+                }
+                Ok(None) => {}
                 Err(error) => eprintln!(
                     "Failed to persist resolution for hotline thread {thread_id}: {error}"
                 ),
@@ -414,6 +423,54 @@ fn send_hotline_timer_event(
 ) {
     if let Err(error) = sender.send(event) {
         eprintln!("Failed to update hotline timer for thread {thread_id}: {error}");
+    }
+}
+
+async fn notify_resolved_owner(
+    ctx: &serenity::Context,
+    store: &HotlineStore,
+    record: &HotlineThreadRecord,
+) {
+    if !record.notify_owner || record.owner_notified {
+        return;
+    }
+
+    let owner = match serenity::UserId::new(record.owner_id)
+        .to_user(&ctx.http)
+        .await
+    {
+        Ok(owner) => owner,
+        Err(error) => {
+            eprintln!(
+                "Failed to find owner {} of resolved hotline thread {}: {error}",
+                record.owner_id, record.thread_id
+            );
+            return;
+        }
+    };
+
+    let thread_id = serenity::ChannelId::new(record.thread_id);
+    if let Err(error) = owner
+        .dm(
+            &ctx.http,
+            CreateMessage::new().content(format!(
+                "An admin marked your hotline report as resolved. It will be deleted in 1 hour: <#{thread_id}>."
+            )),
+        )
+        .await
+    {
+        eprintln!(
+            "Failed to notify owner {} of resolved hotline thread {}: {error}",
+            record.owner_id, record.thread_id
+        );
+        return;
+    }
+
+    if let Err(error) = store.mark_owner_notified(record.thread_id).await {
+        eprintln!(
+            "Failed to persist notification for resolved hotline thread {}: {error}",
+            record.thread_id
+        );
     }
 }
 
@@ -632,31 +689,33 @@ fn spawn_hotline_timer(
     active_threads: HotlineThreads,
 ) {
     tokio::spawn(async move {
-        let decision = if record.resolved {
-            HotlineCleanupDecision::Delete
+        if record.resolved && record.notify_owner && !record.owner_notified {
+            notify_resolved_owner(&ctx, &store, &record).await;
+        }
+
+        let delay = if record.paused {
+            Duration::ZERO
         } else {
-            let delay = if record.paused {
-                Duration::ZERO
-            } else {
-                match record.remaining_time() {
-                    Ok(delay) => delay,
-                    Err(error) => {
-                        eprintln!(
-                            "Failed to restore hotline timer for thread {}: {error}",
-                            record.thread_id
-                        );
-                        return;
-                    }
+            match record.remaining_time() {
+                Ok(delay) => delay,
+                Err(error) => {
+                    eprintln!(
+                        "Failed to restore hotline timer for thread {}: {error}",
+                        record.thread_id
+                    );
+                    return;
                 }
-            };
-            wait_for_hotline_cleanup(
-                &mut events,
-                record.paused,
-                delay,
-                HOTLINE_THREAD_DELETE_DELAY,
-            )
-            .await
+            }
         };
+        let decision = wait_for_hotline_cleanup(
+            &mut events,
+            record.paused,
+            record.resolved,
+            delay,
+            HOTLINE_THREAD_DELETE_DELAY,
+            HOTLINE_RESOLVED_DELETE_DELAY,
+        )
+        .await;
 
         let thread_id = serenity::ChannelId::new(record.thread_id);
         let starter_message_id = serenity::MessageId::new(record.starter_message_id);
@@ -697,19 +756,38 @@ fn spawn_hotline_timer(
 async fn wait_for_hotline_cleanup(
     events: &mut tokio::sync::mpsc::UnboundedReceiver<HotlineTimerEvent>,
     initially_paused: bool,
+    initially_resolved: bool,
     initial_delay: Duration,
-    reset_delay: Duration,
+    inactivity_delay: Duration,
+    resolved_delay: Duration,
 ) -> HotlineCleanupDecision {
     let mut paused = initially_paused;
+    let mut resolved = initially_resolved;
     let mut deadline = tokio::time::Instant::now() + initial_delay;
 
     loop {
-        if paused {
+        if resolved {
+            tokio::select! {
+                biased;
+                event = events.recv() => match event {
+                    Some(HotlineTimerEvent::Resolve
+                    | HotlineTimerEvent::Activity
+                    | HotlineTimerEvent::Pause
+                    | HotlineTimerEvent::Resume) => {}
+                    None => return HotlineCleanupDecision::Keep,
+                },
+                _ = tokio::time::sleep_until(deadline) => return HotlineCleanupDecision::Delete,
+            }
+        } else if paused {
             match events.recv().await {
-                Some(HotlineTimerEvent::Resolve) => return HotlineCleanupDecision::Delete,
+                Some(HotlineTimerEvent::Resolve) => {
+                    resolved = true;
+                    paused = false;
+                    deadline = tokio::time::Instant::now() + resolved_delay;
+                }
                 Some(HotlineTimerEvent::Resume) => {
                     paused = false;
-                    deadline = tokio::time::Instant::now() + reset_delay;
+                    deadline = tokio::time::Instant::now() + inactivity_delay;
                 }
                 Some(HotlineTimerEvent::Activity | HotlineTimerEvent::Pause) => {}
                 None => return HotlineCleanupDecision::Keep,
@@ -718,15 +796,19 @@ async fn wait_for_hotline_cleanup(
         }
 
         tokio::select! {
-            _ = tokio::time::sleep_until(deadline) => return HotlineCleanupDecision::Delete,
+            biased;
             event = events.recv() => match event {
                 Some(HotlineTimerEvent::Activity | HotlineTimerEvent::Resume) => {
-                    deadline = tokio::time::Instant::now() + reset_delay;
+                    deadline = tokio::time::Instant::now() + inactivity_delay;
                 }
                 Some(HotlineTimerEvent::Pause) => paused = true,
-                Some(HotlineTimerEvent::Resolve) => return HotlineCleanupDecision::Delete,
+                Some(HotlineTimerEvent::Resolve) => {
+                    resolved = true;
+                    deadline = tokio::time::Instant::now() + resolved_delay;
+                }
                 None => return HotlineCleanupDecision::Keep,
-            }
+            },
+            _ = tokio::time::sleep_until(deadline) => return HotlineCleanupDecision::Delete,
         }
     }
 }
