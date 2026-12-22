@@ -67,7 +67,10 @@ fn rejects_invalid_channel_and_optional_ids() {
 #[test]
 fn loads_stats_sync_settings_and_treats_a_blank_key_as_missing() {
     let mut values = REQUIRED_VALUES.to_vec();
-    values.extend([("STATS_SYNC_KEY", "stats-key"), ("STATS_SYNC_PORT", "9000")]);
+    values.extend([
+        ("STATS_SYNC_KEY", " stats-key\n"),
+        ("STATS_SYNC_PORT", "9000"),
+    ]);
     let config = config_from_values(&values).unwrap();
     assert_eq!(config.stats_sync_key.as_deref(), Some("stats-key"));
     assert_eq!(config.stats_sync_port, 9000);

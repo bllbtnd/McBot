@@ -138,7 +138,7 @@ async fn run_sync_script(stats_folder: &str) {
         .process_group(0)
         .env("STATS_DATA_DIR", &data)
         .env("STATS_SYNC_URL", &url)
-        .env("STATS_SYNC_KEY", KEY)
+        .env("STATS_SYNC_KEY", format!("{KEY}\n"))
         .stdout(Stdio::null())
         .spawn()
         .unwrap();

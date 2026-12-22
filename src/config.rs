@@ -39,7 +39,8 @@ impl Config {
         // Without a key the bot still runs, but does not accept stats from the Minecraft server.
         let stats_sync_key = lookup("STATS_SYNC_KEY")
             .ok()
-            .filter(|key| !key.trim().is_empty());
+            .map(|key| key.trim().to_owned())
+            .filter(|key| !key.is_empty());
         let stats_sync_port = match lookup("STATS_SYNC_PORT") {
             Ok(value) => parse_number("STATS_SYNC_PORT", &value)?,
             Err(_) => DEFAULT_STATS_SYNC_PORT,

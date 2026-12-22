@@ -6,6 +6,8 @@
 data_dir="${STATS_DATA_DIR:-/data}"
 interval="${STATS_SYNC_INTERVAL:-300}"
 last_message=""
+# A space or line break copied along with the key would make every request fail.
+STATS_SYNC_KEY="${STATS_SYNC_KEY//[[:space:]]/}"
 
 # Repeated messages are skipped so the server log stays readable.
 log() {
