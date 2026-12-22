@@ -171,7 +171,7 @@ async fn restored_paused_hotline_waits_until_resumed() {
 }
 
 #[tokio::test]
-async fn checkmark_resolves_a_hotline_thread_immediately() {
+async fn checkmark_deletes_a_hotline_thread_immediately() {
     let (event_sender, mut events) = tokio::sync::mpsc::unbounded_channel();
     let timer = tokio::spawn(async move {
         wait_for_hotline_cleanup(
@@ -185,7 +185,7 @@ async fn checkmark_resolves_a_hotline_thread_immediately() {
 
     event_sender.send(HotlineTimerEvent::Resolve).unwrap();
 
-    assert_eq!(timer.await.unwrap(), HotlineCleanupDecision::Archive);
+    assert_eq!(timer.await.unwrap(), HotlineCleanupDecision::Delete);
 }
 
 #[test]
@@ -207,6 +207,7 @@ fn hotline_thread_registry_routes_messages_and_starter_reactions() {
     assert_eq!(receiver.try_recv(), Ok(HotlineTimerEvent::Activity));
     let (thread, _sender) = registry.thread_for_starter(starter_id).unwrap();
     assert_eq!(thread, thread_id);
+    assert_eq!(registry.starter_for_thread(thread_id), Some(starter_id));
 }
 
 #[test]
@@ -215,7 +216,10 @@ fn hotline_thread_guide_explains_reports_images_and_expiration() {
     assert!(HOTLINE_THREAD_GUIDE.contains("attach screenshots"));
     assert!(HOTLINE_THREAD_GUIDE.contains("Discord's Administrator permission"));
     assert!(HOTLINE_THREAD_GUIDE.contains("deleted after 24 hours"));
-    assert!(HOTLINE_THREAD_GUIDE.contains("archive the thread"));
+    assert!(HOTLINE_THREAD_GUIDE.contains("delete the thread and its original post immediately"));
+    assert!(
+        HOTLINE_THREAD_GUIDE.contains("Manually deleting either the thread or its original post")
+    );
     assert!(HOTLINE_THREAD_GUIDE.contains("only one open hotline thread"));
 }
 

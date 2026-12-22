@@ -66,7 +66,7 @@ async fn eyes_pause_persistently_and_removing_the_last_eye_resets_deadline() {
 }
 
 #[tokio::test]
-async fn resolving_a_thread_preserves_it_but_frees_the_owner_for_a_new_report() {
+async fn resolved_state_is_persisted_and_frees_the_owner_for_a_new_report() {
     let (path, directory) = test_path();
     let store = HotlineStore::load(&path).await.unwrap();
     store.reserve_owner(31).await;
