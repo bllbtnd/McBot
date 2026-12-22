@@ -1,12 +1,16 @@
 //! Connects to Discord, registers slash commands, and handles bot-channel messages.
 
 use crate::{
-    Error, commands, config::Config, location_store::LocationStore, trigger_app::TriggerApp,
+    Error, commands,
+    config::Config,
+    hotline_store::{HotlineReservation, HotlineStore, HotlineThreadRecord},
+    location_store::LocationStore,
+    trigger_app::TriggerApp,
 };
 use poise::serenity_prelude as serenity;
 use serenity::builder::{CreateEmbed, CreateEmbedFooter, CreateMessage, CreateThread, EditMessage};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -17,7 +21,7 @@ const HOTLINE_THREAD_DELETE_DELAY: Duration = Duration::from_secs(24 * 60 * 60);
 const HOTLINE_THREAD_GUIDE: &str = "**Hotline — how to report an incident**\n\
 Please describe what is broken or down, when and where it happened, what you expected, and what actually happened. Include steps to reproduce it and any error messages you saw.\n\
 You can attach screenshots or other images to your messages in this thread. Please do not share passwords, API keys, or other sensitive information.\n\
-Keep updates and follow-up questions in this thread so the incident stays together. Human replies reset the inactivity timer. On the original post, only people with Discord's Administrator permission can use ✅ or 👀; other emoji reactions are ignored. React ✅ to resolve and delete the thread immediately. React 👀 to pause deletion; remove the last admin 👀 to restart the 24-hour timer. Otherwise, this thread and its original post are deleted after 24 hours without a human reply.";
+Keep updates and follow-up questions in this thread so the incident stays together. Human replies reset the inactivity timer. On the original post, only people with Discord's Administrator permission can use ✅ or 👀; other emoji reactions are ignored. React ✅ to resolve and archive the thread. React 👀 to pause deletion; remove the last admin 👀 to restart the 24-hour timer. Otherwise, this thread and its original post are deleted after 24 hours without a human reply. Each person can have only one open hotline thread at a time.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HotlineTimerEvent {
@@ -30,13 +34,13 @@ enum HotlineTimerEvent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HotlineCleanupDecision {
     Delete,
+    Archive,
     Keep,
 }
 
 struct HotlineThreadControl {
     starter_message_id: serenity::MessageId,
     events: tokio::sync::mpsc::UnboundedSender<HotlineTimerEvent>,
-    eyes_reactors: HashSet<serenity::UserId>,
 }
 
 #[derive(Default)]
@@ -58,7 +62,6 @@ impl HotlineThreadRegistry {
             HotlineThreadControl {
                 starter_message_id,
                 events,
-                eyes_reactors: HashSet::new(),
             },
         );
     }
@@ -72,35 +75,15 @@ impl HotlineThreadRegistry {
             .map(|thread| thread.events.clone())
     }
 
-    fn event_sender_for_starter(
+    fn thread_for_starter(
         &self,
         starter_message_id: serenity::MessageId,
-    ) -> Option<tokio::sync::mpsc::UnboundedSender<HotlineTimerEvent>> {
+    ) -> Option<(
+        serenity::ChannelId,
+        tokio::sync::mpsc::UnboundedSender<HotlineTimerEvent>,
+    )> {
         let thread_id = self.by_starter.get(&starter_message_id)?;
-        self.event_sender_for_thread(*thread_id)
-    }
-
-    fn add_eyes_reaction(
-        &mut self,
-        starter_message_id: serenity::MessageId,
-        user_id: serenity::UserId,
-    ) -> Option<tokio::sync::mpsc::UnboundedSender<HotlineTimerEvent>> {
-        let thread_id = *self.by_starter.get(&starter_message_id)?;
-        let thread = self.by_channel.get_mut(&thread_id)?;
-        let was_unwatched = thread.eyes_reactors.is_empty();
-        let is_new_reaction = thread.eyes_reactors.insert(user_id);
-        (was_unwatched && is_new_reaction).then(|| thread.events.clone())
-    }
-
-    fn remove_eyes_reaction(
-        &mut self,
-        starter_message_id: serenity::MessageId,
-        user_id: serenity::UserId,
-    ) -> Option<tokio::sync::mpsc::UnboundedSender<HotlineTimerEvent>> {
-        let thread_id = *self.by_starter.get(&starter_message_id)?;
-        let thread = self.by_channel.get_mut(&thread_id)?;
-        let was_reaction_removed = thread.eyes_reactors.remove(&user_id);
-        (was_reaction_removed && thread.eyes_reactors.is_empty()).then(|| thread.events.clone())
+        Some((*thread_id, self.by_channel.get(thread_id)?.events.clone()))
     }
 
     fn remove_thread(&mut self, thread_id: serenity::ChannelId) {
@@ -111,6 +94,11 @@ impl HotlineThreadRegistry {
 }
 
 type HotlineThreads = Arc<tokio::sync::Mutex<HotlineThreadRegistry>>;
+
+struct HotlineTimerTask {
+    record: HotlineThreadRecord,
+    events: tokio::sync::mpsc::UnboundedReceiver<HotlineTimerEvent>,
+}
 
 pub struct BotData {
     pub trigger_app: TriggerApp,
@@ -156,6 +144,8 @@ struct MessageCleanupHandler {
     announcements_channel_id: serenity::ChannelId,
     hotline_channel_id: serenity::ChannelId,
     hotline_threads: HotlineThreads,
+    hotline_store: Arc<HotlineStore>,
+    recovered_hotline_threads: Arc<tokio::sync::Mutex<Vec<HotlineTimerTask>>>,
 }
 
 #[serenity::async_trait]
@@ -198,7 +188,22 @@ impl serenity::EventHandler for MessageCleanupHandler {
             .await
             .event_sender_for_thread(message.channel_id);
         if let Some(activity) = activity {
-            send_hotline_timer_event(message.channel_id, activity, HotlineTimerEvent::Activity);
+            match self
+                .hotline_store
+                .reset_timer(message.channel_id.get())
+                .await
+            {
+                Ok(true) => send_hotline_timer_event(
+                    message.channel_id,
+                    activity,
+                    HotlineTimerEvent::Activity,
+                ),
+                Ok(false) => {}
+                Err(error) => eprintln!(
+                    "Failed to persist activity for hotline thread {}: {error}",
+                    message.channel_id
+                ),
+            }
         }
     }
 
@@ -207,27 +212,37 @@ impl serenity::EventHandler for MessageCleanupHandler {
             return;
         }
 
-        let timer_event = if reaction_is(&reaction, "✅") {
-            self.hotline_threads
-                .lock()
-                .await
-                .event_sender_for_starter(reaction.message_id)
-                .map(|sender| (sender, HotlineTimerEvent::Resolve))
+        let target = self
+            .hotline_threads
+            .lock()
+            .await
+            .thread_for_starter(reaction.message_id);
+        let Some((thread_id, sender)) = target else {
+            return;
+        };
+
+        if reaction_is(&reaction, "✅") {
+            match self.hotline_store.mark_resolved(thread_id.get()).await {
+                Ok(_) => send_hotline_timer_event(thread_id, sender, HotlineTimerEvent::Resolve),
+                Err(error) => eprintln!(
+                    "Failed to persist resolution for hotline thread {thread_id}: {error}"
+                ),
+            }
         } else if reaction_is(&reaction, "👀") {
             let Some(user_id) = reaction.user_id else {
                 return;
             };
-            self.hotline_threads
-                .lock()
+            match self
+                .hotline_store
+                .add_eyes_reactor(thread_id.get(), user_id.get())
                 .await
-                .add_eyes_reaction(reaction.message_id, user_id)
-                .map(|sender| (sender, HotlineTimerEvent::Pause))
-        } else {
-            None
-        };
-
-        if let Some((sender, event)) = timer_event {
-            send_hotline_timer_event(reaction.channel_id, sender, event);
+            {
+                Ok(true) => send_hotline_timer_event(thread_id, sender, HotlineTimerEvent::Pause),
+                Ok(false) => {}
+                Err(error) => eprintln!(
+                    "Failed to persist eyes reaction for hotline thread {thread_id}: {error}"
+                ),
+            }
         }
     }
 
@@ -239,13 +254,39 @@ impl serenity::EventHandler for MessageCleanupHandler {
             return;
         };
 
-        let timer_event = self
+        let target = self
             .hotline_threads
             .lock()
             .await
-            .remove_eyes_reaction(reaction.message_id, user_id);
-        if let Some(sender) = timer_event {
-            send_hotline_timer_event(reaction.channel_id, sender, HotlineTimerEvent::Resume);
+            .thread_for_starter(reaction.message_id);
+        let Some((thread_id, sender)) = target else {
+            return;
+        };
+
+        match self
+            .hotline_store
+            .remove_eyes_reactor(thread_id.get(), user_id.get())
+            .await
+        {
+            Ok(true) => send_hotline_timer_event(thread_id, sender, HotlineTimerEvent::Resume),
+            Ok(false) => {}
+            Err(error) => {
+                eprintln!("Failed to persist eyes removal for hotline thread {thread_id}: {error}")
+            }
+        }
+    }
+
+    async fn ready(&self, ctx: serenity::Context, _ready: serenity::Ready) {
+        let tasks = std::mem::take(&mut *self.recovered_hotline_threads.lock().await);
+        for task in tasks {
+            spawn_hotline_timer(
+                ctx.clone(),
+                self.hotline_channel_id,
+                task.record,
+                task.events,
+                Arc::clone(&self.hotline_store),
+                Arc::clone(&self.hotline_threads),
+            );
         }
     }
 }
@@ -286,6 +327,31 @@ fn send_hotline_timer_event(
 
 impl MessageCleanupHandler {
     async fn open_hotline_thread(&self, ctx: serenity::Context, message: serenity::Message) {
+        let owner_id = message.author.id.get();
+        match self.hotline_store.reserve_owner(owner_id).await {
+            HotlineReservation::AlreadyOpen(thread_id) => {
+                self.remove_duplicate_hotline_post(
+                    &ctx,
+                    &message,
+                    format!(
+                        "You already have an open hotline thread: <#{thread_id}>. I removed this second post; please continue in your existing thread."
+                    ),
+                )
+                .await;
+                return;
+            }
+            HotlineReservation::AlreadyOpening => {
+                self.remove_duplicate_hotline_post(
+                    &ctx,
+                    &message,
+                    "Your first hotline thread is still being created. I removed this extra post; please continue in the thread once it appears.".to_owned(),
+                )
+                .await;
+                return;
+            }
+            HotlineReservation::Reserved => {}
+        }
+
         let thread_name = format!("Hotline - {}", message.author.name);
         let thread = match message
             .channel_id
@@ -299,34 +365,65 @@ impl MessageCleanupHandler {
         {
             Ok(thread) => thread,
             Err(error) => {
+                self.hotline_store.release_owner(owner_id).await;
                 eprintln!(
                     "Failed to open a hotline thread for message {}: {error}",
                     message.id
                 );
+                if let Err(dm_error) = message
+                    .author
+                    .dm(
+                        &ctx.http,
+                        CreateMessage::new().content(
+                            "I couldn't open a hotline thread for your post. It has been left in the channel; please try again later.",
+                        ),
+                    )
+                    .await
+                {
+                    eprintln!(
+                        "Failed to notify user {} about hotline thread creation failure: {dm_error}",
+                        message.author.id
+                    );
+                }
                 return;
             }
         };
 
         let (event_sender, event_receiver) = tokio::sync::mpsc::unbounded_channel();
+        let thread_id = thread.id;
         self.hotline_threads
             .lock()
             .await
-            .insert(thread.id, message.id, event_sender);
+            .insert(thread_id, message.id, event_sender);
 
-        let active_threads = Arc::clone(&self.hotline_threads);
-        let context_for_cleanup = ctx.clone();
-        let starter_message_for_cleanup = message.clone();
-        let thread_id = thread.id;
-        tokio::spawn(async move {
-            delete_hotline_thread_after_inactivity(
-                context_for_cleanup,
-                thread_id,
-                starter_message_for_cleanup,
-                event_receiver,
-                active_threads,
-            )
-            .await;
-        });
+        let record = match HotlineThreadRecord::new(thread_id.get(), message.id.get(), owner_id) {
+            Ok(record) => record,
+            Err(error) => {
+                self.hotline_threads.lock().await.remove_thread(thread_id);
+                self.hotline_store.release_owner(owner_id).await;
+                self.delete_untracked_hotline_post(&ctx, thread_id, &message)
+                    .await;
+                eprintln!("Failed to create a hotline timer for thread {thread_id}: {error}");
+                return;
+            }
+        };
+        if let Err(error) = self.hotline_store.insert(record.clone()).await {
+            self.hotline_threads.lock().await.remove_thread(thread_id);
+            self.hotline_store.release_owner(owner_id).await;
+            self.delete_untracked_hotline_post(&ctx, thread_id, &message)
+                .await;
+            eprintln!("Failed to persist hotline thread {thread_id}: {error}");
+            return;
+        }
+
+        spawn_hotline_timer(
+            ctx.clone(),
+            self.hotline_channel_id,
+            record,
+            event_receiver,
+            Arc::clone(&self.hotline_store),
+            Arc::clone(&self.hotline_threads),
+        );
 
         if let Err(error) = thread
             .id
@@ -342,48 +439,167 @@ impl MessageCleanupHandler {
             );
         }
     }
+
+    async fn remove_duplicate_hotline_post(
+        &self,
+        ctx: &serenity::Context,
+        message: &serenity::Message,
+        notice: String,
+    ) {
+        if let Err(error) = message.delete(&ctx.http).await {
+            eprintln!(
+                "Failed to delete duplicate hotline post {}: {error}",
+                message.id
+            );
+        }
+        if let Err(error) = message
+            .author
+            .dm(&ctx.http, CreateMessage::new().content(notice))
+            .await
+        {
+            eprintln!(
+                "Failed to privately notify user {} about their duplicate hotline post: {error}",
+                message.author.id
+            );
+        }
+    }
+
+    async fn delete_untracked_hotline_post(
+        &self,
+        ctx: &serenity::Context,
+        thread_id: serenity::ChannelId,
+        message: &serenity::Message,
+    ) {
+        if let Err(error) = thread_id.delete(&ctx.http).await {
+            eprintln!("Failed to clean up untracked hotline thread {thread_id}: {error}");
+        }
+        if let Err(error) = message.delete(&ctx.http).await {
+            eprintln!(
+                "Failed to clean up untracked hotline post {}: {error}",
+                message.id
+            );
+        }
+        if let Err(error) = message
+            .author
+            .dm(
+                &ctx.http,
+                CreateMessage::new().content(
+                    "I couldn't safely save your hotline report, so I removed it. Please submit it again.",
+                ),
+            )
+            .await
+        {
+            eprintln!(
+                "Failed to notify user {} about an unsaved hotline post: {error}",
+                message.author.id
+            );
+        }
+    }
 }
 
-async fn delete_hotline_thread_after_inactivity(
+fn spawn_hotline_timer(
     ctx: serenity::Context,
-    thread_id: serenity::ChannelId,
-    starter_message: serenity::Message,
+    hotline_channel_id: serenity::ChannelId,
+    record: HotlineThreadRecord,
     mut events: tokio::sync::mpsc::UnboundedReceiver<HotlineTimerEvent>,
+    store: Arc<HotlineStore>,
     active_threads: HotlineThreads,
 ) {
-    if wait_for_hotline_cleanup(&mut events, HOTLINE_THREAD_DELETE_DELAY).await
-        == HotlineCleanupDecision::Keep
-    {
-        return;
-    }
+    tokio::spawn(async move {
+        let decision = if record.resolved {
+            HotlineCleanupDecision::Archive
+        } else {
+            let delay = if record.paused {
+                Duration::ZERO
+            } else {
+                match record.remaining_time() {
+                    Ok(delay) => delay,
+                    Err(error) => {
+                        eprintln!(
+                            "Failed to restore hotline timer for thread {}: {error}",
+                            record.thread_id
+                        );
+                        return;
+                    }
+                }
+            };
+            wait_for_hotline_cleanup(
+                &mut events,
+                record.paused,
+                delay,
+                HOTLINE_THREAD_DELETE_DELAY,
+            )
+            .await
+        };
 
-    active_threads.lock().await.remove_thread(thread_id);
+        let thread_id = serenity::ChannelId::new(record.thread_id);
+        let starter_message_id = serenity::MessageId::new(record.starter_message_id);
+        let cleanup_succeeded = match decision {
+            HotlineCleanupDecision::Delete => {
+                let mut succeeded = true;
+                if let Err(error) = thread_id.delete(&ctx.http).await
+                    && !is_not_found(&error)
+                {
+                    succeeded = false;
+                    eprintln!("Failed to delete hotline thread {thread_id}: {error}");
+                }
+                if let Err(error) = hotline_channel_id
+                    .delete_message(&ctx.http, starter_message_id)
+                    .await
+                    && !is_not_found(&error)
+                {
+                    succeeded = false;
+                    eprintln!(
+                        "Failed to delete hotline starter message {starter_message_id}: {error}"
+                    );
+                }
+                succeeded
+            }
+            HotlineCleanupDecision::Archive => {
+                match thread_id
+                    .edit_thread(
+                        &ctx.http,
+                        serenity::builder::EditThread::new().archived(true),
+                    )
+                    .await
+                {
+                    Ok(_) => true,
+                    Err(error) if is_not_found(&error) => true,
+                    Err(error) => {
+                        eprintln!("Failed to archive resolved hotline thread {thread_id}: {error}");
+                        false
+                    }
+                }
+            }
+            HotlineCleanupDecision::Keep => false,
+        };
 
-    if let Err(error) = thread_id.delete(&ctx.http).await {
-        eprintln!("Failed to delete hotline thread {thread_id}: {error}");
-    }
-    if let Err(error) = starter_message.delete(&ctx.http).await {
-        eprintln!(
-            "Failed to delete hotline starter message {}: {error}",
-            starter_message.id
-        );
-    }
+        if cleanup_succeeded && let Err(error) = store.remove(record.thread_id).await {
+            eprintln!(
+                "Failed to remove completed hotline thread {} from persistence: {error}",
+                record.thread_id
+            );
+        }
+        active_threads.lock().await.remove_thread(thread_id);
+    });
 }
 
 async fn wait_for_hotline_cleanup(
     events: &mut tokio::sync::mpsc::UnboundedReceiver<HotlineTimerEvent>,
-    delay: Duration,
+    initially_paused: bool,
+    initial_delay: Duration,
+    reset_delay: Duration,
 ) -> HotlineCleanupDecision {
-    let mut paused = false;
-    let mut deadline = tokio::time::Instant::now() + delay;
+    let mut paused = initially_paused;
+    let mut deadline = tokio::time::Instant::now() + initial_delay;
 
     loop {
         if paused {
             match events.recv().await {
-                Some(HotlineTimerEvent::Resolve) => return HotlineCleanupDecision::Delete,
+                Some(HotlineTimerEvent::Resolve) => return HotlineCleanupDecision::Archive,
                 Some(HotlineTimerEvent::Resume) => {
                     paused = false;
-                    deadline = tokio::time::Instant::now() + delay;
+                    deadline = tokio::time::Instant::now() + reset_delay;
                 }
                 Some(HotlineTimerEvent::Activity | HotlineTimerEvent::Pause) => {}
                 None => return HotlineCleanupDecision::Keep,
@@ -395,14 +611,22 @@ async fn wait_for_hotline_cleanup(
             _ = tokio::time::sleep_until(deadline) => return HotlineCleanupDecision::Delete,
             event = events.recv() => match event {
                 Some(HotlineTimerEvent::Activity | HotlineTimerEvent::Resume) => {
-                    deadline = tokio::time::Instant::now() + delay;
+                    deadline = tokio::time::Instant::now() + reset_delay;
                 }
                 Some(HotlineTimerEvent::Pause) => paused = true,
-                Some(HotlineTimerEvent::Resolve) => return HotlineCleanupDecision::Delete,
+                Some(HotlineTimerEvent::Resolve) => return HotlineCleanupDecision::Archive,
                 None => return HotlineCleanupDecision::Keep,
             }
         }
     }
+}
+
+fn is_not_found(error: &serenity::Error) -> bool {
+    matches!(
+        error,
+        serenity::Error::Http(http_error)
+            if http_error.status_code().is_some_and(|status| status.as_u16() == 404)
+    )
 }
 
 fn build_command_guide(
@@ -533,10 +757,21 @@ async fn publish_or_update_command_guide(
 
 pub async fn run(config: Config) -> Result<(), Error> {
     let locations = LocationStore::load("data/locations.json").await?;
+    let hotline_store = Arc::new(HotlineStore::load("data/hotline_threads.json").await?);
     let bot_channel_id = serenity::ChannelId::new(config.bot_channel_id);
     let announcements_channel_id = serenity::ChannelId::new(config.announcements_channel_id);
     let hotline_channel_id = serenity::ChannelId::new(config.hotline_channel_id);
-    let hotline_threads = Arc::new(tokio::sync::Mutex::new(HotlineThreadRegistry::default()));
+    let mut hotline_registry = HotlineThreadRegistry::default();
+    let mut recovered_hotline_threads = Vec::new();
+    for record in hotline_store.records().await {
+        let thread_id = serenity::ChannelId::new(record.thread_id);
+        let starter_message_id = serenity::MessageId::new(record.starter_message_id);
+        let (sender, events) = tokio::sync::mpsc::unbounded_channel();
+        hotline_registry.insert(thread_id, starter_message_id, sender);
+        recovered_hotline_threads.push(HotlineTimerTask { record, events });
+    }
+    let hotline_threads = Arc::new(tokio::sync::Mutex::new(hotline_registry));
+    let recovered_hotline_threads = Arc::new(tokio::sync::Mutex::new(recovered_hotline_threads));
     let bot_info_message_id = config.bot_info_message_id;
     let bot_data = Arc::new(BotData {
         trigger_app: TriggerApp::new(config.trigger_app_url, config.trigger_api_key),
@@ -642,6 +877,8 @@ pub async fn run(config: Config) -> Result<(), Error> {
         announcements_channel_id,
         hotline_channel_id,
         hotline_threads,
+        hotline_store,
+        recovered_hotline_threads,
     })
     .framework(framework)
     .await?;

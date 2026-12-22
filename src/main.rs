@@ -3,6 +3,7 @@
 mod bot;
 mod commands;
 mod config;
+mod hotline_store;
 mod location_store;
 mod services;
 mod tools;
