@@ -9,8 +9,10 @@ A beginner-friendly Discord bot for checking and starting a Minecraft server thr
 - `src/bot.rs` connects to Discord and registers the slash commands.
 - `src/commands/` contains one file for each Discord command.
 - `src/location_store.rs` loads and saves locations in a JSON file.
+- `src/player_stats.rs` saves the latest player totals, and `src/stats_server.rs` receives them from the Minecraft server.
+- `scripts/minecraft-stats-sync.sh` runs next to the Minecraft server and sends player totals to the bot.
 - `src/trigger_app.rs` makes HTTP requests to the trigger app and formats server status.
-- Unit tests live under `tests/unit/`, grouped by the module they cover. Run them with `cargo test`.
+- Unit tests live under `tests/unit/`, grouped by the module they cover. Run them with `cargo test`. Two tests of the stats script also need bash, curl and jq; include them with `cargo test -- --include-ignored`.
 - To view a local coverage report, install the tools with `rustup component add llvm-tools-preview` and `cargo install cargo-llvm-cov --locked`, then run `cargo llvm-cov --all-targets --html`. Rust CI requires at least 50% line coverage.
 
 The Docker build runs all tests before compiling the release binary. If a test fails, the image build stops and deployment cannot proceed. On Railway, select the Dockerfile builder so deployment uses this test gate.
@@ -29,6 +31,8 @@ Set these environment variables before starting the bot:
 - `HOTLINE_CHANNEL_ID`: the text channel where each human post starts a hotline thread.
 - `BOT_INFO_MESSAGE_ID` (optional for first startup): the ID of the bot-authored message in `BOT_CHANNEL_ID` that contains the command guide.
 - `GUILD_ID` (optional): registers commands in one Discord server while testing. If omitted, commands are registered globally.
+- `STATS_SYNC_KEY` (optional): the key the Minecraft server uses to send player stats. Without it, `/leaderboard` receives no updates.
+- `STATS_SYNC_PORT` (optional): the port that receives player stats. Defaults to `8080`.
 
 Keep tokens and API keys private. Do not commit them to the repository.
 Set `ANNOUNCEMENTS_CHANNEL_ID` and `HOTLINE_CHANNEL_ID` in Railway to their Discord channel IDs. The bot needs permission to view the announcement channel, send messages, embed links, and manage messages.
@@ -39,9 +43,34 @@ In `HOTLINE_CHANNEL_ID`, every human post gets a thread with reporting instructi
 
 Use `/status` for a private card with the last check time, player count, player names and latency. A dash means latency was unavailable. The card distinguishes a confirmed offline server from a failed check. **Refresh** updates the same card for five minutes. Run `/status` again after the buttons expire.
 
-Use `/leaderboard` to view mob kills, deaths, distance walked, or play time in hours. Choose a statistic to rank by; it defaults to mob kills. Play time is converted from scoreboard ticks assuming 20 ticks per second. Results are private and require the Minecraft server and RCON to be available.
-
 When the server is offline, **Start server** appears next to **Refresh**. The button and `/start` (formerly `/redeploy`) both check the server immediately before calling the existing `POST /api/redeploy` endpoint. If the server is online or status is unavailable, the bot skips the request. A queued start means the service accepted the request. Refresh to see when the server is online.
+
+## Leaderboard
+
+Use `/leaderboard` to rank players by mob kills, deaths, distance walked or play time. It defaults to mob kills and shows the top 20. Replies are private.
+
+Totals come from the stats files Minecraft keeps for every player who has joined the world, so they are all-time and include offline players. A script next to the Minecraft server sends them to the bot when the server starts and every five minutes after that. The bot saves the latest copy in `data/player_stats.json`, so the command also works while the server is offline. Distance only counts walking; Minecraft tracks sprinting, swimming and other movement separately. A player whose name is no longer in the server's `usercache.json`, `whitelist.json` or `ops.json` appears as `Unknown` until they join again.
+
+### Railway setup
+
+These steps assume the Minecraft service uses the `itzg/minecraft-server` image.
+
+1. Generate a key, for example with `openssl rand -hex 32`. On the **McBot** service, add it as `STATS_SYNC_KEY`, then deploy.
+2. On the **minecraft-server** service, add these variables:
+   - `STATS_SYNC_KEY`: `${{McBot.STATS_SYNC_KEY}}`
+   - `STATS_SYNC_URL`: `http://${{McBot.RAILWAY_PRIVATE_DOMAIN}}:8080`
+3. On the **minecraft-server** service, open **Settings → Deploy** and set **Custom Start Command** to:
+
+   ```
+   /bin/bash -c "curl -fsS -m 15 --retry 1000 --retry-delay 30 --retry-all-errors --oauth2-bearer $STATS_SYNC_KEY $STATS_SYNC_URL/api/stats-script | bash & exec /image/scripts/start"
+   ```
+
+   If a start command is already set, do not replace it without checking what it does.
+4. Redeploy the Minecraft server while nobody is playing. Its log should show `[stats-sync] Sending totals for N player(s) to McBot.`
+
+The script does not need to be copied anywhere. It is built into the bot, and the Minecraft server downloads it each time it starts, so changes to `scripts/minecraft-stats-sync.sh` take effect on the first server start after a bot release. If the bot is unreachable, Minecraft still starts and the download keeps retrying.
+
+To undo this, clear the custom start command and redeploy. The script only reads the world's files. Do not give McBot a public domain; the stats endpoint is meant for the private network.
 
 ## Locations
 

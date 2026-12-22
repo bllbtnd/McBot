@@ -1,72 +1,92 @@
 use super::{LeaderboardStat, leaderboard_embed};
-use crate::trigger_app::{Leaderboard, LeaderboardEntry};
+use crate::player_stats::{PlayerStats, StatsSnapshot};
+
+fn player(name: Option<&str>, value: u64) -> PlayerStats {
+    PlayerStats {
+        uuid: "1a2b3c4d-0000-0000-0000-000000000000".to_owned(),
+        name: name.map(str::to_owned),
+        mob_kills: value,
+        deaths: 0,
+        walk_cm: value,
+        play_ticks: value,
+    }
+}
+
+fn description(stat: LeaderboardStat, players: Vec<PlayerStats>) -> String {
+    let snapshot = StatsSnapshot {
+        updated_at: 1_700_000_000,
+        players,
+    };
+    let embed = serde_json::to_value(leaderboard_embed(stat, &snapshot)).unwrap();
+    embed["description"].as_str().unwrap().to_owned()
+}
 
 #[test]
-fn leaderboard_embed_shows_rank_player_value_and_unit() {
-    let embed = serde_json::to_value(leaderboard_embed(&Leaderboard {
-        stat: "mob_kills".to_owned(),
-        label: "Mob Kills".to_owned(),
-        unit: "kills".to_owned(),
-        entries: vec![
-            LeaderboardEntry {
-                player: "Steve".to_owned(),
-                value: 412,
-            },
-            LeaderboardEntry {
-                player: "Alex".to_owned(),
-                value: 189,
-            },
-        ],
-    }))
-    .unwrap();
-
-    assert_eq!(embed["title"], "🏆 Mob Kills");
+fn players_are_ranked_and_the_update_time_is_shown() {
     assert_eq!(
-        embed["description"],
-        "**1.** `Steve` — 412 kills\n**2.** `Alex` — 189 kills"
+        description(
+            LeaderboardStat::MobKills,
+            vec![
+                player(Some("Alex"), 189),
+                player(Some("Steve"), 412),
+                player(Some("Idle"), 0),
+            ],
+        ),
+        "**1.** `Steve` — 412 kills\n**2.** `Alex` — 189 kills\n\nUpdated <t:1700000000:R>"
     );
-    assert_eq!(embed["footer"]["text"], "Stat: mob_kills · kills");
 }
 
 #[test]
-fn empty_leaderboard_explains_that_no_stats_are_recorded() {
-    let embed = serde_json::to_value(leaderboard_embed(&Leaderboard {
-        stat: "deaths".to_owned(),
-        label: "Deaths".to_owned(),
-        unit: "deaths".to_owned(),
-        entries: vec![],
-    }))
-    .unwrap();
-
-    assert_eq!(embed["description"], "No recorded stats yet.");
+fn distance_and_play_time_use_readable_units() {
+    assert!(
+        description(
+            LeaderboardStat::WalkKm,
+            vec![player(Some("Alex"), 1_061_452)]
+        )
+        .starts_with("**1.** `Alex` — 10.61 km")
+    );
+    assert!(
+        description(
+            LeaderboardStat::PlayTicks,
+            vec![player(Some("Alex"), 180_000)]
+        )
+        .starts_with("**1.** `Alex` — 2.50 hours")
+    );
 }
 
 #[test]
-fn play_ticks_are_converted_to_hours() {
-    let embed = serde_json::to_value(leaderboard_embed(&Leaderboard {
-        stat: "play_ticks".to_owned(),
-        label: "Play Time".to_owned(),
-        unit: "ticks".to_owned(),
-        entries: vec![LeaderboardEntry {
-            player: "Alex".to_owned(),
-            value: 180_000,
-        }],
-    }))
-    .unwrap();
+fn a_stat_nobody_has_yet_says_so() {
+    assert!(
+        description(LeaderboardStat::Deaths, vec![player(Some("Alex"), 5)])
+            .starts_with("No recorded stats yet.")
+    );
+}
 
-    assert_eq!(embed["description"], "**1.** `Alex` — 2.50 hours");
-    assert_eq!(embed["footer"]["text"], "Stat: play_ticks · hours");
+#[test]
+fn missing_data_explains_that_the_server_has_not_reported() {
+    assert!(description(LeaderboardStat::Deaths, vec![]).contains("has not sent its stats"));
+}
+
+#[test]
+fn players_without_a_name_show_a_short_id() {
+    assert!(
+        description(LeaderboardStat::MobKills, vec![player(None, 5)])
+            .contains("`Unknown (1a2b3c4d)`")
+    );
+}
+
+#[test]
+fn a_full_leaderboard_stays_within_the_discord_limit() {
+    let players = (1..=500)
+        .map(|value| player(Some("SixteenCharName_"), value))
+        .collect();
+    let text = description(LeaderboardStat::PlayTicks, players);
+
+    assert_eq!(text.matches("hours").count(), 20);
+    assert!(text.chars().count() < 4096);
 }
 
 #[test]
 fn command_is_registered_as_leaderboard() {
     assert_eq!(super::leaderboard().name, "leaderboard");
-}
-
-#[test]
-fn stat_choices_match_the_api_allowlist() {
-    assert_eq!(LeaderboardStat::MobKills.key(), "mob_kills");
-    assert_eq!(LeaderboardStat::Deaths.key(), "deaths");
-    assert_eq!(LeaderboardStat::WalkKm.key(), "walk_km");
-    assert_eq!(LeaderboardStat::PlayTicks.key(), "play_ticks");
 }

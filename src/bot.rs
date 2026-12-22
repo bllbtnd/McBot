@@ -5,6 +5,8 @@ use crate::{
     config::Config,
     hotline_store::{HotlineReservation, HotlineStore, HotlineThreadRecord},
     location_store::LocationStore,
+    player_stats::PlayerStatsStore,
+    stats_server,
     trigger_app::TriggerApp,
 };
 use poise::serenity_prelude as serenity;
@@ -118,6 +120,7 @@ pub struct BotData {
     pub bot_channel_id: serenity::ChannelId,
     pub announcements_channel_id: serenity::ChannelId,
     pub locations: LocationStore,
+    pub player_stats: Arc<PlayerStatsStore>,
     pub command_guide: tokio::sync::RwLock<Option<CreateEmbed>>,
 }
 
@@ -947,9 +950,35 @@ async fn publish_or_update_command_guide(
     }
 }
 
+// A stats problem is logged instead of returned so the other bot features keep working.
+async fn start_stats_server(api_key: Option<String>, port: u16, store: Arc<PlayerStatsStore>) {
+    let Some(api_key) = api_key else {
+        eprintln!("STATS_SYNC_KEY is not set; the leaderboard will not receive updates");
+        return;
+    };
+    match stats_server::bind(port).await {
+        Ok(listener) => {
+            println!("Waiting for Minecraft player stats on port {port}");
+            tokio::spawn(async move {
+                if let Err(error) = stats_server::serve(listener, store, api_key).await {
+                    eprintln!("Player stats server stopped: {error}");
+                }
+            });
+        }
+        Err(error) => eprintln!("Failed to listen for player stats on port {port}: {error}"),
+    }
+}
+
 pub async fn run(config: Config) -> Result<(), Error> {
     let locations = LocationStore::load("data/locations.json").await?;
     let hotline_store = Arc::new(HotlineStore::load("data/hotline_threads.json").await?);
+    let player_stats = Arc::new(PlayerStatsStore::load("data/player_stats.json").await?);
+    start_stats_server(
+        config.stats_sync_key,
+        config.stats_sync_port,
+        Arc::clone(&player_stats),
+    )
+    .await;
     let bot_channel_id = serenity::ChannelId::new(config.bot_channel_id);
     let announcements_channel_id = serenity::ChannelId::new(config.announcements_channel_id);
     let hotline_channel_id = serenity::ChannelId::new(config.hotline_channel_id);
@@ -971,6 +1000,7 @@ pub async fn run(config: Config) -> Result<(), Error> {
         bot_channel_id,
         announcements_channel_id,
         locations,
+        player_stats,
         command_guide: tokio::sync::RwLock::new(None),
     });
 

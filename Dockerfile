@@ -7,6 +7,7 @@ RUN apt-get update \
 
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
+COPY scripts ./scripts
 COPY tests ./tests
 
 RUN cargo test --locked

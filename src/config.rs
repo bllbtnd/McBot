@@ -1,7 +1,9 @@
 //! Reads the bot's settings from environment variables.
 
 use crate::Error;
-use std::{env, io, io::ErrorKind};
+use std::{env, io, io::ErrorKind, num::ParseIntError, str::FromStr};
+
+const DEFAULT_STATS_SYNC_PORT: u16 = 8080;
 
 pub struct Config {
     pub discord_token: String,
@@ -12,6 +14,8 @@ pub struct Config {
     pub hotline_channel_id: u64,
     pub bot_info_message_id: Option<u64>,
     pub guild_id: Option<u64>,
+    pub stats_sync_key: Option<String>,
+    pub stats_sync_port: u16,
 }
 
 impl Config {
@@ -32,6 +36,15 @@ impl Config {
         let hotline_channel_id = required_id("HOTLINE_CHANNEL_ID", &mut lookup)?;
         let bot_info_message_id = optional_id("BOT_INFO_MESSAGE_ID", &mut lookup)?;
         let guild_id = optional_id("GUILD_ID", &mut lookup)?;
+        // Without a key the bot still runs, but does not accept stats from the Minecraft server.
+        let stats_sync_key = lookup("STATS_SYNC_KEY")
+            .ok()
+            .map(|key| key.trim().to_owned())
+            .filter(|key| !key.is_empty());
+        let stats_sync_port = match lookup("STATS_SYNC_PORT") {
+            Ok(value) => parse_number("STATS_SYNC_PORT", &value)?,
+            Err(_) => DEFAULT_STATS_SYNC_PORT,
+        };
 
         Ok(Self {
             discord_token,
@@ -42,6 +55,8 @@ impl Config {
             hotline_channel_id,
             bot_info_message_id,
             guild_id,
+            stats_sync_key,
+            stats_sync_port,
         })
     }
 }
@@ -64,7 +79,7 @@ fn required_id(
     lookup: &mut impl FnMut(&str) -> Result<String, env::VarError>,
 ) -> Result<u64, Error> {
     let value = required_env(name, lookup)?;
-    parse_id(name, &value)
+    parse_number(name, &value)
 }
 
 fn optional_id(
@@ -72,14 +87,17 @@ fn optional_id(
     lookup: &mut impl FnMut(&str) -> Result<String, env::VarError>,
 ) -> Result<Option<u64>, Error> {
     match lookup(name) {
-        Ok(value) => Ok(Some(parse_id(name, &value)?)),
+        Ok(value) => Ok(Some(parse_number(name, &value)?)),
         Err(env::VarError::NotPresent) => Ok(None),
         Err(error) => Err(error.into()),
     }
 }
 
-fn parse_id(name: &str, value: &str) -> Result<u64, Error> {
-    value.parse().map_err(|error| {
+fn parse_number<T>(name: &str, value: &str) -> Result<T, Error>
+where
+    T: FromStr<Err = ParseIntError>,
+{
+    value.parse().map_err(|error: ParseIntError| {
         io::Error::new(
             ErrorKind::InvalidInput,
             format!("{name} must be a valid number: {error}"),

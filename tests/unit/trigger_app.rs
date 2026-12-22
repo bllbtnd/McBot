@@ -57,32 +57,6 @@ async fn status_request_uses_the_status_endpoint_and_bearer_auth() {
 }
 
 #[tokio::test]
-async fn leaderboard_request_uses_the_stat_query_and_bearer_auth() {
-    let (base_url, server) = mock_server(
-        "200 OK",
-        r#"{"ok":true,"stat":"walk_km","label":"Distance Walked","unit":"km","entries":[{"player":"Alex","value":12}]}"#,
-    );
-    let app = TriggerApp::new(base_url, "test-key".to_string());
-
-    let reply = app.leaderboard("walk_km").await.unwrap();
-    assert_eq!(reply.status, StatusCode::OK);
-    let leaderboard = reply.data.unwrap();
-    assert_eq!(leaderboard.stat, "walk_km");
-    assert_eq!(leaderboard.label, "Distance Walked");
-    assert_eq!(leaderboard.unit, "km");
-    assert_eq!(leaderboard.entries[0].player, "Alex");
-    assert_eq!(leaderboard.entries[0].value, 12);
-
-    let request = server.join().unwrap();
-    assert!(request.starts_with("GET /api/leaderboard?stat=walk_km HTTP/1.1"));
-    assert!(
-        request
-            .to_ascii_lowercase()
-            .contains("authorization: bearer test-key")
-    );
-}
-
-#[tokio::test]
 async fn redeploy_request_uses_the_post_endpoint_and_returns_the_api_message() {
     let (base_url, server) = mock_server("202 Accepted", r#"{"message":"queued"}"#);
     let app = TriggerApp::new(base_url, "test-key".to_string());
