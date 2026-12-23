@@ -47,7 +47,7 @@ When the server is offline, **Start server** appears next to **Refresh**. The bu
 
 ## Leaderboard
 
-Use `/leaderboard` to see the top 3 players for every statistic in one message. Choose a statistic to see its top 20 instead. Replies are private.
+Use `/leaderboard` to see the top 10 players for every statistic. Choose a statistic to rank every player instead. Replies are private, and long ones are split into several messages to fit Discord's size limit.
 
 The statistics are play time, mob kills, player kills, deaths, damage dealt, damage taken, blocks mined, diamond ore mined, items crafted, distance travelled, distance walked, elytra distance, jumps, fish caught, animals bred and villager trades. Distance travelled adds up every way of moving except falling. Damage is shown in hearts, and Minecraft only counts melee attacks as damage dealt. Items crafted includes smelted items.
 

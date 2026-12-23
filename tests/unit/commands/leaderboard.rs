@@ -1,4 +1,4 @@
-use super::{LeaderboardStat, no_data_embed, overview_embed, stat_embed};
+use super::{LeaderboardStat, no_data_embed, overview_embeds, stat_embeds, text_length};
 use crate::player_stats::{PlayerStats, StatsSnapshot};
 use poise::{ChoiceParameter, serenity_prelude::CreateEmbed};
 use serde_json::Value;
@@ -27,41 +27,50 @@ fn json(embed: CreateEmbed) -> Value {
 }
 
 fn description(stat: LeaderboardStat, players: Vec<PlayerStats>) -> String {
-    json(stat_embed(stat, &snapshot(players)))["description"]
+    let mut embeds = stat_embeds(stat, &snapshot(players));
+    assert_eq!(embeds.len(), 1);
+    json(embeds.remove(0))["description"]
         .as_str()
         .unwrap()
         .to_owned()
 }
 
+fn length(value: &Value) -> usize {
+    text_length(value.as_str().unwrap())
+}
+
 #[test]
-fn one_stat_ranks_players_and_shows_the_update_time() {
+fn one_stat_lists_every_player_and_the_update_time() {
     assert_eq!(
         description(
             LeaderboardStat::MobKills,
             vec![
+                player(Some("Idle"), 0),
                 player(Some("Alex"), 189),
                 player(Some("Steve"), 1_234_567),
-                player(Some("Idle"), 0),
             ],
         ),
-        "**1.** `Steve` — 1,234,567\n**2.** `Alex` — 189\n\nUpdated <t:1700000000:R>"
+        "**1.** `Steve` — 1,234,567\n**2.** `Alex` — 189\n**3.** `Idle` — 0\n\nUpdated <t:1700000000:R>"
     );
 }
 
 #[test]
-fn overview_shows_the_top_three_of_every_stat() {
-    let players = (1..=5)
+fn overview_shows_the_top_ten_of_every_stat() {
+    let players = (1..=12)
         .map(|value| player(Some(&format!("Player{value}")), value))
         .collect();
-    let embed = json(overview_embed(&snapshot(players)));
+    let mut embeds = overview_embeds(&snapshot(players));
+    assert_eq!(embeds.len(), 1);
+    let embed = json(embeds.remove(0));
     let fields = embed["fields"].as_array().unwrap();
 
+    assert_eq!(embed["title"], "🏆 All-Time Leaderboards");
     assert_eq!(fields.len(), LeaderboardStat::ALL.len());
     for (field, stat) in fields.iter().zip(LeaderboardStat::ALL) {
         assert_eq!(field["name"], stat.title());
         let value = field["value"].as_str().unwrap();
-        assert_eq!(value.lines().count(), 3);
-        assert!(value.starts_with("**1.** `Player5`"));
+        assert_eq!(value.lines().count(), 10);
+        assert!(value.starts_with("**1.** `Player12`"));
     }
 }
 
@@ -104,28 +113,59 @@ fn players_without_a_name_show_a_short_id() {
 }
 
 #[test]
-fn full_leaderboards_stay_within_the_discord_limits() {
+fn large_leaderboards_are_split_within_the_discord_limits() {
     // Minecraft stores each stat as a 32-bit number, so a sum of several can be larger than this.
     let players = (0..500)
         .map(|index| player(None, u64::from(u32::MAX) * 100 - index))
         .collect::<Vec<_>>();
-    let text = description(LeaderboardStat::PlayTime, players.clone());
-    assert_eq!(text.matches("Unknown").count(), 20);
-    assert!(text.chars().count() <= 4096);
+    let snapshot = snapshot(players);
 
-    let embed = json(overview_embed(&snapshot(players)));
-    let length = |value: &Value| value.as_str().unwrap().encode_utf16().count();
-    let fields = embed["fields"].as_array().unwrap();
-    assert!(fields.len() <= 25);
-    assert!(fields.iter().all(|field| length(&field["value"]) <= 1024));
-    let total = length(&embed["title"])
-        + length(&embed["description"])
-        + length(&embed["footer"]["text"])
-        + fields
+    let pages = stat_embeds(LeaderboardStat::PlayTime, &snapshot)
+        .into_iter()
+        .map(json)
+        .collect::<Vec<_>>();
+    let listed = pages
+        .iter()
+        .map(|page| {
+            page["description"]
+                .as_str()
+                .unwrap()
+                .matches("Unknown")
+                .count()
+        })
+        .sum::<usize>();
+    assert_eq!(listed, 500);
+    assert!(
+        pages
             .iter()
-            .map(|field| length(&field["name"]) + length(&field["value"]))
-            .sum::<usize>();
-    assert!(total <= 6000, "the overview uses {total} characters");
+            .all(|page| length(&page["description"]) <= 4096)
+    );
+    assert_eq!(
+        pages[0]["title"],
+        format!("⏱️ Play Time (1/{})", pages.len())
+    );
+
+    let pages = overview_embeds(&snapshot)
+        .into_iter()
+        .map(json)
+        .collect::<Vec<_>>();
+    assert!(pages.len() > 1);
+    let mut field_count = 0;
+    for page in &pages {
+        let fields = page["fields"].as_array().unwrap();
+        field_count += fields.len();
+        assert!(fields.len() <= 25);
+        assert!(fields.iter().all(|field| length(&field["value"]) <= 1024));
+        let total = length(&page["title"])
+            + length(&page["description"])
+            + length(&page["footer"]["text"])
+            + fields
+                .iter()
+                .map(|field| length(&field["name"]) + length(&field["value"]))
+                .sum::<usize>();
+        assert!(total <= 6000, "a page uses {total} characters");
+    }
+    assert_eq!(field_count, LeaderboardStat::ALL.len());
 }
 
 #[test]
