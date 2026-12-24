@@ -1,0 +1,237 @@
+name: Discord Pull Request Notifications
+
+on:
+  pull_request_target:
+    types:
+      - opened
+      - closed
+  pull_request_review:
+    types:
+      - submitted
+  pull_request_review_comment:
+    types:
+      - created
+      - edited
+      - deleted
+  issue_comment:
+    types:
+      - created
+      - edited
+      - deleted
+
+permissions:
+  pull-requests: read
+
+jobs:
+  notify:
+    if: >-
+      (github.event_name == 'pull_request_target' &&
+        (github.event.action == 'opened' ||
+         (github.event.action == 'closed' && github.event.pull_request.merged == true)))
+      ||
+      (github.event_name == 'pull_request_review' &&
+        github.event.action == 'submitted')
+      ||
+      github.event_name == 'pull_request_review_comment'
+      ||
+      (github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request != null)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Send pull request event to Discord
+        env:
+          DISCORD_DEV_WEBHOOK_URL: ${{ secrets.DISCORD_DEV_WEBHOOK_URL }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          REVIEW_STATE: ${{ github.event.review.state || '' }}
+          MERGED: ${{ github.event.pull_request.merged || false }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+          PR_TITLE: ${{ github.event.pull_request.title || github.event.issue.title }}
+          PR_BODY: ${{ github.event.pull_request.body || github.event.issue.body || '' }}
+          PR_URL: ${{ github.event.pull_request.html_url || github.event.issue.html_url }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login || github.event.issue.user.login }}
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR_DRAFT: ${{ github.event.pull_request.draft || false }}
+          ACTOR: ${{ github.actor }}
+          REVIEWER: ${{ github.event.review.user.login || '' }}
+          REVIEW_BODY: ${{ github.event.review.body || '' }}
+          REVIEW_URL: ${{ github.event.review.html_url || '' }}
+          COMMENTER: ${{ github.event.comment.user.login || '' }}
+          COMMENT_BODY: ${{ github.event.comment.body || '' }}
+          COMMENT_URL: ${{ github.event.comment.html_url || '' }}
+          COMMENT_PATH: ${{ github.event.comment.path || '' }}
+          COMMENT_LINE: ${{ github.event.comment.line || github.event.comment.original_line || '' }}
+          DIFF_HUNK: ${{ github.event.comment.diff_hunk || '' }}
+        run: |
+          if [ -z "$DISCORD_DEV_WEBHOOK_URL" ]; then
+            echo "::error::Set the DISCORD_DEV_WEBHOOK_URL repository secret."
+            exit 1
+          fi
+
+          if [ "$EVENT_NAME" = "pull_request_review" ] && [ "$REVIEW_STATE" = "approved" ]; then
+            status="review approved"
+            emoji="✅"
+            color=5763719
+            person_label="Reviewed by"
+            person="$REVIEWER"
+          elif [ "$EVENT_NAME" = "pull_request_review" ] && [ "$REVIEW_STATE" = "changes_requested" ]; then
+            status="review requested changes"
+            emoji="🛑"
+            color=15548997
+            person_label="Reviewed by"
+            person="$REVIEWER"
+          elif [ "$EVENT_NAME" = "pull_request_review" ]; then
+            status="review submitted"
+            emoji="💬"
+            color=5793266
+            person_label="Reviewed by"
+            person="$REVIEWER"
+          elif [ "$ACTION" = "opened" ]; then
+            status="opened"
+            emoji="🆕"
+            color=5793266
+            person_label=""
+            person=""
+          elif [ "$ACTION" = "closed" ] && [ "$MERGED" = "true" ]; then
+            status="merged"
+            emoji="🔀"
+            color=10181046
+            person_label="Merged by"
+            person="$ACTOR"
+          elif [ "$EVENT_NAME" = "pull_request_review_comment" ]; then
+            status="inline review comment $ACTION"
+            emoji="🗨️"
+            color=5793266
+            person_label="Commented by"
+            person="$COMMENTER"
+          elif [ "$EVENT_NAME" = "issue_comment" ]; then
+            status="PR discussion comment $ACTION"
+            emoji="💬"
+            color=5793266
+            person_label="Commented by"
+            person="$COMMENTER"
+          else
+            echo "::error::Unexpected pull request notification event."
+            exit 1
+          fi
+
+          reviewers="No submitted reviews."
+          if [ "$EVENT_NAME" = "pull_request_target" ] &&
+            [ "$ACTION" = "closed" ] && [ "$MERGED" = "true" ]; then
+            review_records=$(gh api --paginate \
+              --jq '.[] | select(.submitted_at != null and .state != "PENDING") | {reviewer: .user.login, state: .state, submitted_at: .submitted_at}' \
+              "repos/$REPOSITORY/pulls/$PR_NUMBER/reviews")
+            reviewers=$(printf '%s\n' "$review_records" | jq -s '
+              sort_by(.submitted_at)
+              | group_by(.reviewer)
+              | map(last)
+              | sort_by(.reviewer)
+              | if length == 0 then "No submitted reviews."
+                else map(
+                  "- `" + .reviewer + "` — " + .state + " · <t:"
+                  + (.submitted_at | fromdateiso8601 | tostring) + ":F> · <t:"
+                  + (.submitted_at | fromdateiso8601 | tostring) + ":R>"
+                ) | join("\n")
+                end
+              | if length > 900 then .[:884] + "\n...[truncated]" else . end
+            ')
+          fi
+
+          payload=$(jq -n \
+            --arg repository "$REPOSITORY" \
+            --arg status "$status" \
+            --arg emoji "$emoji" \
+            --arg number "$PR_NUMBER" \
+            --arg title "$PR_TITLE" \
+            --arg pr_body "$PR_BODY" \
+            --arg url "$PR_URL" \
+            --arg author "$PR_AUTHOR" \
+            --arg person_label "$person_label" \
+            --arg person "$person" \
+            --arg reviewers "$reviewers" \
+            --arg base "$BASE_BRANCH" \
+            --arg head "$HEAD_BRANCH" \
+            --arg draft "$PR_DRAFT" \
+            --arg review_state "$REVIEW_STATE" \
+            --arg reviewer "$REVIEWER" \
+            --arg review_body "$REVIEW_BODY" \
+            --arg review_url "$REVIEW_URL" \
+            --arg commenter "$COMMENTER" \
+            --arg comment_body "$COMMENT_BODY" \
+            --arg comment_url "$COMMENT_URL" \
+            --arg comment_path "$COMMENT_PATH" \
+            --arg comment_line "$COMMENT_LINE" \
+            --arg diff_hunk "$DIFF_HUNK" \
+            --argjson color "$color" \
+            'def clip($limit):
+              if length > $limit then .[:($limit - 16)] + "\n...[truncated]" else . end;
+            {
+              username: "GitHub",
+              allowed_mentions: {parse: []},
+              embeds: [{
+                title: ($emoji + " Pull request #" + $number + " " + $status),
+                url: $url,
+                description: (
+                  "**" + $title + "**\n\n"
+                  + "**Pull request description**\n"
+                  + (if $pr_body == "" then "_No description provided._" else ($pr_body | clip(2500)) end)
+                ),
+                color: $color,
+                fields: [
+                  {name: "Opened by", value: ("`" + $author + "`"), inline: true}
+                ]
+                + (if $person_label != "" then [
+                    {name: $person_label, value: ("`" + $person + "`"), inline: true}
+                  ] else [] end)
+                + [
+                  {name: "Draft", value: (if $draft == "true" then "Yes" else "No" end), inline: true}
+                ]
+                + [{name: "PR link", value: ("[View pull request](" + $url + ")"), inline: false}]
+                + (if $head != "" and $base != "" then [
+                    {name: "Branches", value: ("`" + $head + "` → `" + $base + "`"), inline: false}
+                  ] else [] end)
+                + (if $status == "merged" then [
+                    {name: "Reviewers", value: ($reviewers | clip(900)), inline: false}
+                  ] else [] end)
+                + (if $review_state != "" then [
+                    {name: "Review state", value: ($review_state | ascii_upcase), inline: true},
+                    {name: "Reviewer", value: ("`" + $reviewer + "`"), inline: true}
+                  ] else [] end)
+                + (if $review_body != "" then [
+                    {name: "Review summary", value: ($review_body | clip(1000)), inline: false}
+                  ] else [] end)
+                + (if $comment_body != "" then [
+                    {
+                      name: (if $comment_path != "" then "Inline review comment" else "PR discussion comment" end),
+                      value: (
+                        (if $comment_path != "" then
+                          "**File:** `" + $comment_path + ":" + $comment_line + "`\n"
+                         else "" end)
+                        + $comment_body
+                        | clip(1000)
+                      ),
+                      inline: false
+                    }
+                  ] else [] end)
+                + (if $diff_hunk != "" then [
+                    {name: "Code context", value: ($diff_hunk | clip(800)), inline: false}
+                  ] else [] end)
+                + (if $review_url != "" then [
+                    {name: "Review", value: ("[Open review](" + $review_url + ")"), inline: false}
+                  ] else [] end)
+                + (if $comment_url != "" then [
+                    {name: "Comment", value: ("[Open comment](" + $comment_url + ")"), inline: false}
+                  ] else [] end),
+                footer: {text: ($repository + " · Pull request #" + $number)}
+              }]
+            }')
+
+          curl --fail-with-body --silent --show-error \
+            --retry 3 --retry-delay 1 --retry-all-errors --max-time 15 \
+            --header "Content-Type: application/json" \
+            --data "$payload" \
+            "$DISCORD_DEV_WEBHOOK_URL"
