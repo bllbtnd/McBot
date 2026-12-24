@@ -109,6 +109,28 @@ fn documented_start_command() -> String {
     command.replace("exec /image/scripts/start", "exec sleep 30")
 }
 
+fn spawn_sync_script(data: &Path, url: &str) -> std::process::Child {
+    Command::new("bash")
+        .arg("-c")
+        .arg(documented_start_command())
+        .process_group(0)
+        .env("STATS_DATA_DIR", data)
+        .env("STATS_SYNC_URL", url)
+        .env("STATS_SYNC_KEY", format!("{KEY}\n"))
+        .env("STATS_SYNC_INTERVAL", "0.1")
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+fn stop_sync_script(mut script: std::process::Child) {
+    Command::new("kill")
+        .args(["--", &format!("-{}", script.id())])
+        .status()
+        .unwrap();
+    script.wait().unwrap();
+}
+
 async fn run_sync_script(stats_folder: &str) {
     let dir = test_dir();
     let (url, store) = start_server(&dir).await;
@@ -142,17 +164,7 @@ async fn run_sync_script(stats_folder: &str) {
     .unwrap();
     fs::write(stats.join("broken.json"), "{\"stats\":").unwrap();
 
-    let mut script = Command::new("bash")
-        .arg("-c")
-        .arg(documented_start_command())
-        .process_group(0)
-        .env("STATS_DATA_DIR", &data)
-        .env("STATS_SYNC_URL", &url)
-        .env("STATS_SYNC_KEY", format!("{KEY}\n"))
-        .env("STATS_SYNC_INTERVAL", "0.1")
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
+    let script = spawn_sync_script(&data, &url);
     for _ in 0..100 {
         if !store.snapshot().await.players.is_empty() {
             break;
@@ -169,7 +181,7 @@ async fn run_sync_script(stats_folder: &str) {
     fs::write(
         logs.join("latest.log"),
         format!(
-            "[{time}] [Server thread/INFO]: Alex joined the game\n[{time}] [Server thread/INFO]: Alex left the game\n"
+            "[{time}] [Server thread/INFO]: System chat: Alex joined the game\n[{time}] [Server thread/INFO]: System chat: Alex left the game\n"
         ),
     )
     .unwrap();
@@ -185,12 +197,7 @@ async fn run_sync_script(stats_folder: &str) {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    // The sender runs in the background, so stop the whole group this test started.
-    Command::new("kill")
-        .args(["--", &format!("-{}", script.id())])
-        .status()
-        .unwrap();
-    script.wait().unwrap();
+    stop_sync_script(script);
 
     let players = store.snapshot().await.players;
     assert_eq!(players.len(), 2);
@@ -221,6 +228,120 @@ async fn run_sync_script(stats_folder: &str) {
     // A player with no stats still gets a zero for each one.
     assert!(players[1].totals.values().all(|total| *total == 0));
     assert_eq!(players[1].name, None);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires bash, curl and jq"]
+async fn sync_script_tracks_activity_before_player_stats_exist() {
+    let dir = test_dir();
+    let (url, store) = start_server(&dir).await;
+    let data = dir.join("minecraft");
+    let stats = data.join("my world").join("stats");
+    let logs = data.join("logs");
+    fs::create_dir_all(&stats).unwrap();
+    fs::create_dir_all(&logs).unwrap();
+    fs::write(logs.join("latest.log"), "").unwrap();
+    fs::write(data.join("server.properties"), "level-name=my world\n").unwrap();
+    fs::write(
+        data.join("usercache.json"),
+        format!(r#"[{{"name":"Alex","uuid":"{ALEX}"}}]"#),
+    )
+    .unwrap();
+
+    let script = spawn_sync_script(&data, &url);
+    for _ in 0..100 {
+        if data.join(".mcbot-log-cursor").exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let cursor_initialized = data.join(".mcbot-log-cursor").exists();
+    stop_sync_script(script);
+    assert!(cursor_initialized);
+
+    fs::write(
+        logs.join("latest.log"),
+        "[09:26:33] [Server thread/INFO]: System chat: Alex joined the game\n\
+         [09:26:38] [Server thread/INFO]: System chat: Alex left the game\n",
+    )
+    .unwrap();
+    fs::write(stats.join(format!("{ALEX}.json")), r#"{"stats":{}}"#).unwrap();
+
+    let script = spawn_sync_script(&data, &url);
+    for _ in 0..100 {
+        if store
+            .snapshot()
+            .await
+            .players
+            .first()
+            .is_some_and(|player| player.last_logout.is_some())
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    stop_sync_script(script);
+
+    let players = store.snapshot().await.players;
+    assert_eq!(players.len(), 1);
+    assert_eq!(players[0].name.as_deref(), Some("Alex"));
+    assert!(players[0].last_login.is_some());
+    assert!(players[0].last_logout.is_some());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires bash, curl and jq"]
+async fn sync_script_reads_the_first_log_created_after_startup() {
+    let dir = test_dir();
+    let (url, store) = start_server(&dir).await;
+    let data = dir.join("minecraft");
+    let stats = data.join("my world").join("stats");
+    let logs = data.join("logs");
+    fs::create_dir_all(&stats).unwrap();
+    fs::create_dir_all(&logs).unwrap();
+    fs::write(data.join("server.properties"), "level-name=my world\n").unwrap();
+    fs::write(
+        data.join("usercache.json"),
+        format!(r#"[{{"name":"Alex","uuid":"{ALEX}"}}]"#),
+    )
+    .unwrap();
+    fs::write(stats.join(format!("{ALEX}.json")), r#"{"stats":{}}"#).unwrap();
+
+    let script = spawn_sync_script(&data, &url);
+    for _ in 0..100 {
+        if !store.snapshot().await.players.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    fs::write(
+        logs.join("latest.log"),
+        "[09:26:33] [Server thread/INFO]: System chat: Alex joined the game\n\
+         [09:26:38] [Server thread/INFO]: System chat: Alex left the game\n",
+    )
+    .unwrap();
+    for _ in 0..100 {
+        if store
+            .snapshot()
+            .await
+            .players
+            .first()
+            .is_some_and(|player| player.last_logout.is_some())
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    stop_sync_script(script);
+
+    let players = store.snapshot().await.players;
+    assert_eq!(players.len(), 1);
+    assert_eq!(players[0].name.as_deref(), Some("Alex"));
+    assert!(players[0].last_login.is_some());
+    assert!(players[0].last_logout.is_some());
     fs::remove_dir_all(dir).unwrap();
 }
 

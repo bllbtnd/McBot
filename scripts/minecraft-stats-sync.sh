@@ -9,6 +9,7 @@ last_message=""
 log_cursor_file="$data_dir/.mcbot-log-cursor"
 pending_log_cursor=""
 log_activity="[]"
+log_started_before_file=false
 # A space or line break copied along with the key would make every request fail.
 STATS_SYNC_KEY="${STATS_SYNC_KEY//[[:space:]]/}"
 
@@ -79,6 +80,14 @@ read_names() {
   done | jq -s 'from_entries'
 }
 
+save_log_cursor() {
+  if ! printf '%s\n' "$1" > "${log_cursor_file}.tmp" ||
+    ! mv "${log_cursor_file}.tmp" "$log_cursor_file"; then
+    log "Could not save the Minecraft log cursor."
+    return 1
+  fi
+}
+
 date_for_log_time() {
   local time="$1" today now
   today=$(date +%F)
@@ -101,6 +110,9 @@ read_log_activity() {
 
   pending_log_cursor=""
   if [[ ! -f "$log_file" ]]; then
+    if [[ ! -f "$log_cursor_file" ]]; then
+      log_started_before_file=true
+    fi
     log_activity='[]'
     return
   fi
@@ -111,13 +123,20 @@ read_log_activity() {
     read -r stored_inode stored_offset < "$log_cursor_file"
     if [[ "$stored_inode" == "$inode" && "$stored_offset" =~ ^[0-9]+$ && "$size" -ge "$stored_offset" ]]; then
       offset="$stored_offset"
+      pending_log_cursor="$inode $size"
     else
       offset="$size"
+      save_log_cursor "$inode $size" || return 1
+      pending_log_cursor=""
     fi
+  elif [[ "$log_started_before_file" == true ]]; then
+    offset=0
+    pending_log_cursor="$inode $size"
   else
     offset="$size"
+    save_log_cursor "$inode $size" || return 1
+    pending_log_cursor=""
   fi
-  pending_log_cursor="$inode $size"
   if [[ "$offset" -ge "$size" ]]; then
     log_activity='[]'
     return
@@ -148,12 +167,13 @@ read_log_activity() {
 
 sync_stats() {
   local stats_dir payload activity error
+  read_log_activity || return 1
+
   if ! stats_dir=$(find_stats_dir); then
     log "No player stats files found in $data_dir yet."
     return 1
   fi
 
-  read_log_activity || return 1
   activity="$log_activity"
   payload=$(read_all_players "$stats_dir" |
     jq -cs --slurpfile names <(read_names) \
@@ -168,11 +188,8 @@ sync_stats() {
     "${STATS_SYNC_URL%/}/api/player-stats" <<<"$payload" 2>&1); then
     log "Sending totals for $(jq '.players | length' <<<"$payload") player(s) to McBot."
     if [[ -n "$pending_log_cursor" ]]; then
-      if ! printf '%s\n' "$pending_log_cursor" > "${log_cursor_file}.tmp" ||
-        ! mv "${log_cursor_file}.tmp" "$log_cursor_file"; then
-        log "Could not save the Minecraft log cursor."
-        return 1
-      fi
+      save_log_cursor "$pending_log_cursor" || return 1
+      log_started_before_file=false
     fi
   else
     log "Could not send stats: $error"
