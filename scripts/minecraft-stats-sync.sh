@@ -104,7 +104,7 @@ date_for_log_time() {
 }
 
 read_log_activity() {
-  local log_file="$data_dir/logs/latest.log" inode size offset stored_inode stored_offset
+  local log_file="$data_dir/logs/latest.log" inode size offset signature stored_inode stored_offset stored_signature
   local names_by_name line time name action uuid timestamp
   local -a events=()
 
@@ -117,25 +117,25 @@ read_log_activity() {
 
   inode=$(ls -i "$log_file" | awk '{print $1}')
   size=$(wc -c < "$log_file" | tr -d '[:space:]')
+  signature=$(head -c 256 "$log_file" | cksum | awk '{print $1 ":" $2}')
   if [[ -f "$log_cursor_file" ]]; then
-    read -r stored_inode stored_offset < "$log_cursor_file"
-    if [[ "$stored_inode" == "$inode" && "$stored_offset" =~ ^[0-9]+$ && "$size" -ge "$stored_offset" ]]; then
+    read -r stored_inode stored_offset stored_signature < "$log_cursor_file"
+    if [[ "$stored_inode" == "$inode" &&
+      "$stored_offset" =~ ^[0-9]+$ &&
+      "$size" -ge "$stored_offset" &&
+      "$stored_signature" == "$signature" ]]; then
       offset="$stored_offset"
-      pending_log_cursor="$inode $size"
-    elif [[ "$log_started_before_file" == true ]]; then
-      offset=0
-      pending_log_cursor="$inode $size"
+      pending_log_cursor="$inode $size $signature"
     else
-      offset="$size"
-      save_log_cursor "$inode $size" || return 1
-      pending_log_cursor=""
+      offset=0
+      pending_log_cursor="$inode $size $signature"
     fi
   elif [[ "$log_started_before_file" == true ]]; then
     offset=0
-    pending_log_cursor="$inode $size"
+    pending_log_cursor="$inode $size $signature"
   else
     offset="$size"
-    save_log_cursor "$inode $size" || return 1
+    save_log_cursor "$inode $size $signature" || return 1
     pending_log_cursor=""
   fi
   if [[ "$offset" -ge "$size" ]]; then

@@ -3,7 +3,7 @@ use reqwest::{Client, StatusCode};
 use std::{
     collections::BTreeMap,
     env, fs,
-    os::unix::process::CommandExt,
+    os::unix::{fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
@@ -324,6 +324,61 @@ async fn sync_script_reads_the_first_log_created_after_startup() {
          [09:26:38] [Server thread/INFO]: System chat: Alex left the game\n",
     )
     .unwrap();
+    for _ in 0..100 {
+        if store
+            .snapshot()
+            .await
+            .players
+            .first()
+            .is_some_and(|player| player.last_logout.is_some())
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    stop_sync_script(script);
+
+    let players = store.snapshot().await.players;
+    assert_eq!(players.len(), 1);
+    assert_eq!(players[0].name.as_deref(), Some("Alex"));
+    assert!(players[0].last_login.is_some());
+    assert!(players[0].last_logout.is_some());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires bash, curl and jq"]
+async fn sync_script_rewinds_when_latest_log_is_rewritten_past_the_cursor() {
+    let dir = test_dir();
+    let (url, store) = start_server(&dir).await;
+    let data = dir.join("minecraft");
+    let stats = data.join("my world").join("stats");
+    let logs = data.join("logs");
+    fs::create_dir_all(&stats).unwrap();
+    fs::create_dir_all(&logs).unwrap();
+    fs::write(data.join("server.properties"), "level-name=my world\n").unwrap();
+    fs::write(
+        data.join("usercache.json"),
+        format!(r#"[{{"name":"Alex","uuid":"{ALEX}"}}]"#),
+    )
+    .unwrap();
+    fs::write(stats.join(format!("{ALEX}.json")), r#"{"stats":{}}"#).unwrap();
+
+    let log_file = logs.join("latest.log");
+    let log_contents = format!(
+        "[12:34:50] [Server thread/INFO]: System chat: Alex joined the game\n\
+         [12:34:55] [Server thread/INFO]: System chat: Alex left the game\n{}",
+        "x".repeat(8192)
+    );
+    fs::write(&log_file, log_contents).unwrap();
+    let inode = fs::metadata(&log_file).unwrap().ino();
+    fs::write(
+        data.join(".mcbot-log-cursor"),
+        format!("{inode} 4096 stale-signature\n"),
+    )
+    .unwrap();
+
+    let script = spawn_sync_script(&data, &url);
     for _ in 0..100 {
         if store
             .snapshot()
