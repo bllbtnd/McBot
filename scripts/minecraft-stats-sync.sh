@@ -6,6 +6,9 @@
 data_dir="${STATS_DATA_DIR:-/data}"
 interval="${STATS_SYNC_INTERVAL:-300}"
 last_message=""
+log_cursor_file="$data_dir/.mcbot-log-cursor"
+pending_log_cursor=""
+log_activity="[]"
 # A space or line break copied along with the key would make every request fail.
 STATS_SYNC_KEY="${STATS_SYNC_KEY//[[:space:]]/}"
 
@@ -76,16 +79,86 @@ read_names() {
   done | jq -s 'from_entries'
 }
 
+date_for_log_time() {
+  local time="$1" today now
+  today=$(date +%F)
+  now=$(date +%H:%M:%S)
+  if [[ "$time" > "$now" ]]; then
+    today=$(date -d yesterday +%F 2>/dev/null || date -v-1d +%F)
+  fi
+
+  if date -d "$today $time" +%s 2>/dev/null; then
+    date -d "$today $time" +%s
+  else
+    date -j -f "%Y-%m-%d %H:%M:%S" "$today $time" +%s
+  fi
+}
+
+read_log_activity() {
+  local log_file="$data_dir/logs/latest.log" inode size offset stored_inode stored_offset
+  local names_by_name line time name action uuid timestamp
+  local -a events=()
+
+  pending_log_cursor=""
+  if [[ ! -f "$log_file" ]]; then
+    log_activity='[]'
+    return
+  fi
+
+  inode=$(ls -i "$log_file" | awk '{print $1}')
+  size=$(wc -c < "$log_file" | tr -d '[:space:]')
+  if [[ -f "$log_cursor_file" ]]; then
+    read -r stored_inode stored_offset < "$log_cursor_file"
+    if [[ "$stored_inode" == "$inode" && "$stored_offset" =~ ^[0-9]+$ && "$size" -ge "$stored_offset" ]]; then
+      offset="$stored_offset"
+    else
+      offset="$size"
+    fi
+  else
+    offset="$size"
+  fi
+  pending_log_cursor="$inode $size"
+  if [[ "$offset" -ge "$size" ]]; then
+    log_activity='[]'
+    return
+  fi
+
+  names_by_name=$(read_names | jq 'to_entries | map({(.value | ascii_downcase): .key}) | add // {}')
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^\[([0-9]{2}:[0-9]{2}:[0-9]{2})\].*:\ ([A-Za-z0-9_]{1,16})\ (joined|left)\ the\ game$ ]]; then
+      time="${BASH_REMATCH[1]}"
+      name="${BASH_REMATCH[2]}"
+      action="${BASH_REMATCH[3]}"
+      name=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')
+      uuid=$(jq -r --arg name "$name" '.[$name] // empty' <<<"$names_by_name")
+      [[ -n "$uuid" ]] || continue
+      timestamp=$(date_for_log_time "$time") || continue
+      if [[ "$action" == "joined" ]]; then
+        action="join"
+      else
+        action="leave"
+      fi
+      events+=("$(jq -cn --arg uuid "$uuid" --arg kind "$action" --argjson timestamp "$timestamp" \
+        '{uuid: $uuid, kind: $kind, timestamp: $timestamp}')")
+    fi
+  done < <(tail -c +$((offset + 1)) "$log_file")
+
+  log_activity=$(printf '%s\n' "${events[@]}" | jq -s '.')
+}
+
 sync_stats() {
-  local stats_dir payload error
+  local stats_dir payload activity error
   if ! stats_dir=$(find_stats_dir); then
     log "No player stats files found in $data_dir yet."
     return 1
   fi
 
+  read_log_activity || return 1
+  activity="$log_activity"
   payload=$(read_all_players "$stats_dir" |
     jq -cs --slurpfile names <(read_names) \
-      '{players: map(. + {name: $names[0][.uuid]})}') || return 1
+      --argjson activity "$activity" \
+      '{players: map(. + {name: $names[0][.uuid]}), activity: $activity}') || return 1
 
   if error=$(curl --fail --silent --show-error --max-time 15 --output /dev/null \
     --request PUT \
@@ -94,6 +167,13 @@ sync_stats() {
     --data-binary @- \
     "${STATS_SYNC_URL%/}/api/player-stats" <<<"$payload" 2>&1); then
     log "Sending totals for $(jq '.players | length' <<<"$payload") player(s) to McBot."
+    if [[ -n "$pending_log_cursor" ]]; then
+      if ! printf '%s\n' "$pending_log_cursor" > "${log_cursor_file}.tmp" ||
+        ! mv "${log_cursor_file}.tmp" "$log_cursor_file"; then
+        log "Could not save the Minecraft log cursor."
+        return 1
+      fi
+    fi
   else
     log "Could not send stats: $error"
     return 1

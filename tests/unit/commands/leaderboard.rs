@@ -8,6 +8,8 @@ fn player(name: Option<&str>, value: u64) -> PlayerStats {
     PlayerStats {
         uuid: "1a2b3c4d-0000-0000-0000-000000000000".to_owned(),
         name: name.map(str::to_owned),
+        last_login: None,
+        last_logout: None,
         totals: LeaderboardStat::ALL
             .iter()
             .map(|stat| (stat.key().to_owned(), value))

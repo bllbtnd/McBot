@@ -1012,6 +1012,7 @@ pub async fn run(config: Config) -> Result<(), Error> {
                 commands::help(),
                 commands::status(),
                 commands::leaderboard(),
+                commands::lastseen(),
                 commands::announce(),
                 commands::start(),
                 commands::locations(),

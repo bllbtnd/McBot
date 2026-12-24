@@ -53,7 +53,7 @@ async fn put(url: &str, key: &str, body: &str) -> StatusCode {
 async fn only_valid_updates_with_the_right_key_are_saved() {
     let dir = test_dir();
     let (url, store) = start_server(&dir).await;
-    let update = r#"{"players":[{"uuid":"a","name":"Alex","mob_kills":1,"deaths":2,"walk_cm":3,"play_ticks":4}]}"#;
+    let update = r#"{"players":[{"uuid":"a","name":"Alex","mob_kills":1,"deaths":2,"walk_cm":3,"play_ticks":4}],"activity":[{"uuid":"a","kind":"join","timestamp":123}]}"#;
 
     assert_eq!(
         put(&url, "wrong-ke", update).await,
@@ -78,10 +78,10 @@ async fn only_valid_updates_with_the_right_key_are_saved() {
         StatusCode::UNPROCESSABLE_ENTITY
     );
     assert!(put(&url, KEY, "{broken").await.is_client_error());
-
     let snapshot = store.snapshot().await;
     assert_eq!(snapshot.players[0].name.as_deref(), Some("Alex"));
     assert_eq!(snapshot.players[0].total("deaths"), 2);
+    assert_eq!(snapshot.players[0].last_login, Some(123));
     assert!(snapshot.updated_at > 0);
     fs::remove_dir_all(dir).unwrap();
 }
@@ -114,7 +114,10 @@ async fn run_sync_script(stats_folder: &str) {
     let (url, store) = start_server(&dir).await;
     let data = dir.join("minecraft");
     let stats = data.join("my world").join(stats_folder);
+    let logs = data.join("logs");
     fs::create_dir_all(&stats).unwrap();
+    fs::create_dir_all(&logs).unwrap();
+    fs::write(logs.join("latest.log"), "").unwrap();
     fs::write(data.join("server.properties"), "level-name=my world\r\n").unwrap();
     fs::write(
         data.join("usercache.json"),
@@ -146,11 +149,38 @@ async fn run_sync_script(stats_folder: &str) {
         .env("STATS_DATA_DIR", &data)
         .env("STATS_SYNC_URL", &url)
         .env("STATS_SYNC_KEY", format!("{KEY}\n"))
+        .env("STATS_SYNC_INTERVAL", "0.1")
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
     for _ in 0..100 {
         if !store.snapshot().await.players.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    for _ in 0..100 {
+        if data.join(".mcbot-log-cursor").exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let time = "12:34:56";
+    fs::write(
+        logs.join("latest.log"),
+        format!(
+            "[{time}] [Server thread/INFO]: Alex joined the game\n[{time}] [Server thread/INFO]: Alex left the game\n"
+        ),
+    )
+    .unwrap();
+    for _ in 0..100 {
+        if store
+            .snapshot()
+            .await
+            .players
+            .first()
+            .is_some_and(|player| player.last_logout.is_some())
+        {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -166,6 +196,8 @@ async fn run_sync_script(stats_folder: &str) {
     assert_eq!(players.len(), 2);
     assert_eq!(players[0].uuid, ALEX);
     assert_eq!(players[0].name.as_deref(), Some("Alex"));
+    assert!(players[0].last_login.is_some());
+    assert!(players[0].last_logout.is_some());
     let expected = [
         ("play_ticks", 72_000),
         ("mob_kills", 7),

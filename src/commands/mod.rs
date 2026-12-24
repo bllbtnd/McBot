@@ -2,12 +2,14 @@
 
 mod announce;
 mod help;
+mod lastseen;
 mod leaderboard;
 mod locations;
 mod status;
 
 pub use announce::announce;
 pub use help::help;
+pub use lastseen::lastseen;
 pub use leaderboard::leaderboard;
 pub use locations::{add_location, locations};
 pub use status::{start, status};

@@ -20,6 +20,8 @@ fn player(uuid: &str, name: Option<&str>, deaths: u64) -> PlayerStats {
     PlayerStats {
         uuid: uuid.to_owned(),
         name: name.map(str::to_owned),
+        last_login: None,
+        last_logout: None,
         totals: BTreeMap::from([("deaths".to_owned(), deaths)]),
     }
 }
@@ -31,7 +33,7 @@ async fn totals_survive_a_restart() {
     assert_eq!(store.snapshot().await, StatsSnapshot::default());
 
     store
-        .replace(vec![player("a", Some("Alex"), 3)], 100)
+        .replace(vec![player("a", Some("Alex"), 3)], vec![], 100)
         .await
         .unwrap();
     let reloaded = PlayerStatsStore::load(&path).await.unwrap();
@@ -46,11 +48,11 @@ async fn a_known_name_is_kept_when_the_server_forgets_it() {
     let path = test_path();
     let store = PlayerStatsStore::load(&path).await.unwrap();
     store
-        .replace(vec![player("a", Some("Alex"), 3)], 100)
+        .replace(vec![player("a", Some("Alex"), 3)], vec![], 100)
         .await
         .unwrap();
     store
-        .replace(vec![player("a", None, 4)], 200)
+        .replace(vec![player("a", None, 4)], vec![], 200)
         .await
         .unwrap();
 
@@ -92,5 +94,43 @@ async fn data_saved_by_the_previous_version_still_loads() {
     assert_eq!(snapshot.players[0].name.as_deref(), Some("Alex"));
     assert_eq!(snapshot.players[0].total("deaths"), 2);
     assert_eq!(snapshot.players[0].total("jumps"), 0);
+    fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn activity_survives_replacement_and_is_saved() {
+    let path = test_path();
+    let store = PlayerStatsStore::load(&path).await.unwrap();
+    store
+        .replace(vec![player("a", Some("Alex"), 3)], vec![], 120)
+        .await
+        .unwrap();
+    store
+        .replace(
+            vec![player("a", Some("Alex"), 3)],
+            vec![
+                super::ActivityUpdate {
+                    uuid: "a".to_owned(),
+                    kind: super::ActivityKind::Join,
+                    timestamp: 100,
+                },
+                super::ActivityUpdate {
+                    uuid: "a".to_owned(),
+                    kind: super::ActivityKind::Leave,
+                    timestamp: 110,
+                },
+            ],
+            130,
+        )
+        .await
+        .unwrap();
+    store
+        .replace(vec![player("a", None, 4)], vec![], 200)
+        .await
+        .unwrap();
+
+    let reloaded = PlayerStatsStore::load(&path).await.unwrap();
+    assert_eq!(reloaded.snapshot().await.players[0].last_login, Some(100));
+    assert_eq!(reloaded.snapshot().await.players[0].last_logout, Some(110));
     fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }

@@ -2,7 +2,7 @@
 
 use crate::{
     Error,
-    player_stats::{PlayerStats, PlayerStatsStore},
+    player_stats::{ActivityUpdate, PlayerStats, PlayerStatsStore},
 };
 use axum::{
     Json, Router,
@@ -32,6 +32,8 @@ struct ServerState {
 #[derive(Deserialize)]
 struct StatsUpdate {
     players: Vec<PlayerStats>,
+    #[serde(default)]
+    activity: Vec<ActivityUpdate>,
 }
 
 /// Listens on IPv6 and IPv4, because older Railway environments only use IPv6 internally.
@@ -100,7 +102,11 @@ async fn update_stats(
     let updated_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
-    match state.store.replace(update.players, updated_at).await {
+    match state
+        .store
+        .replace(update.players, update.activity, updated_at)
+        .await
+    {
         Ok(()) => StatusCode::NO_CONTENT,
         Err(error) => {
             eprintln!("Failed to save player stats: {error}");

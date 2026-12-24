@@ -31,7 +31,7 @@ Set these environment variables before starting the bot:
 - `HOTLINE_CHANNEL_ID`: the text channel where each human post starts a hotline thread.
 - `BOT_INFO_MESSAGE_ID` (optional for first startup): the ID of the bot-authored message in `BOT_CHANNEL_ID` that contains the command guide.
 - `GUILD_ID` (optional): registers commands in one Discord server while testing. If omitted, commands are registered globally.
-- `STATS_SYNC_KEY` (optional): the key the Minecraft server uses to send player stats. Without it, `/leaderboard` receives no updates.
+- `STATS_SYNC_KEY` (optional): the key the Minecraft server uses to send player stats and activity. Without it, `/leaderboard` and `/lastseen` receive no updates.
 - `STATS_SYNC_PORT` (optional): the port that receives player stats. Defaults to `8080`.
 
 Keep tokens and API keys private. Do not commit them to the repository.
@@ -48,6 +48,8 @@ When the server is offline, **Start server** appears next to **Refresh**. The bu
 ## Leaderboard
 
 Use `/leaderboard` to see the top 10 players for every statistic. Choose a statistic to rank every player instead. Replies are private, and long ones are split into several messages to fit Discord's size limit.
+
+Use `/lastseen` to see the latest login and logout events in newest-first order. Each player can have up to two entries: their latest login and latest logout. Add a player name to filter the results; matching is case-insensitive. Leave it empty to see everyone. The stats sync script also reads new join/leave entries from `logs/latest.log` and matches names using `usercache.json`. It sends the activity with the player totals every five minutes. Times are saved by the bot and remain available while the Minecraft server is offline. Activity tracking starts when the updated script runs; older log entries are not imported.
 
 The statistics are play time, mob kills, player kills, deaths, damage dealt, damage taken, blocks mined, diamond ore mined, items crafted, distance travelled, distance walked, elytra distance, jumps, fish caught, animals bred and villager trades. Distance travelled adds up every way of moving except falling. Damage is shown in hearts, and Minecraft only counts melee attacks as damage dealt. Items crafted includes smelted items.
 
@@ -72,7 +74,7 @@ These steps assume the Minecraft service uses the `itzg/minecraft-server` image.
    If a start command is already set, do not replace it without checking what it does.
 4. Redeploy the Minecraft server while nobody is playing. Its log should show `[stats-sync] Sending totals for N player(s) to McBot.`
 
-The script does not need to be copied anywhere. It is built into the bot, and the Minecraft server downloads it each time it starts, so changes to `scripts/minecraft-stats-sync.sh` take effect on the first server start after a bot release. If the bot is unreachable, Minecraft still starts and the download keeps retrying.
+The script does not need to be copied anywhere. It is built into the bot, and the Minecraft server downloads it each time it starts. If the bot is unreachable, Minecraft still starts and the download keeps retrying.
 
 To undo this, clear the custom start command and redeploy. The script only reads the world's files. Do not give McBot a public domain; the stats endpoint is meant for the private network.
 

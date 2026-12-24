@@ -14,10 +14,28 @@ pub struct PlayerStats {
     pub uuid: String,
     #[serde(default)]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_login: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_logout: Option<u64>,
     /// Every total the script sends, by name. A total that is missing counts as zero, so the bot
     /// also accepts data from an older script.
     #[serde(flatten)]
     pub totals: BTreeMap<String, u64>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityKind {
+    Join,
+    Leave,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct ActivityUpdate {
+    pub uuid: String,
+    pub kind: ActivityKind,
+    pub timestamp: u64,
 }
 
 impl PlayerStats {
@@ -64,19 +82,32 @@ impl PlayerStatsStore {
     pub async fn replace(
         &self,
         mut players: Vec<PlayerStats>,
+        activity: Vec<ActivityUpdate>,
         updated_at: u64,
     ) -> Result<(), Error> {
         let mut current = self.snapshot.write().await;
         let known_names = current
             .players
             .iter()
-            .filter_map(|player| Some((player.uuid.as_str(), player.name.as_ref()?)))
+            .map(|player| (player.uuid.as_str(), player))
             .collect::<HashMap<_, _>>();
         for player in &mut players {
-            if player.name.is_none() {
-                player.name = known_names
-                    .get(player.uuid.as_str())
-                    .map(|name| (*name).clone());
+            if let Some(known) = known_names.get(player.uuid.as_str()) {
+                if player.name.is_none() {
+                    player.name.clone_from(&known.name);
+                }
+                player.last_login = player.last_login.max(known.last_login);
+                player.last_logout = player.last_logout.max(known.last_logout);
+            }
+        }
+
+        for update in activity {
+            if let Some(player) = players.iter_mut().find(|p| p.uuid == update.uuid) {
+                let last_event = match update.kind {
+                    ActivityKind::Join => &mut player.last_login,
+                    ActivityKind::Leave => &mut player.last_logout,
+                };
+                *last_event = Some((*last_event).unwrap_or_default().max(update.timestamp));
             }
         }
 
