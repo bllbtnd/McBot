@@ -87,7 +87,7 @@ date_for_log_time() {
     today=$(date -d yesterday +%F 2>/dev/null || date -v-1d +%F)
   fi
 
-  if date -d "$today $time" +%s 2>/dev/null; then
+  if date -d "$today $time" +%s >/dev/null 2>&1; then
     date -d "$today $time" +%s
   else
     date -j -f "%Y-%m-%d %H:%M:%S" "$today $time" +%s
