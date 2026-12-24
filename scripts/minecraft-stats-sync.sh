@@ -110,9 +110,7 @@ read_log_activity() {
 
   pending_log_cursor=""
   if [[ ! -f "$log_file" ]]; then
-    if [[ ! -f "$log_cursor_file" ]]; then
-      log_started_before_file=true
-    fi
+    log_started_before_file=true
     log_activity='[]'
     return
   fi
@@ -123,6 +121,9 @@ read_log_activity() {
     read -r stored_inode stored_offset < "$log_cursor_file"
     if [[ "$stored_inode" == "$inode" && "$stored_offset" =~ ^[0-9]+$ && "$size" -ge "$stored_offset" ]]; then
       offset="$stored_offset"
+      pending_log_cursor="$inode $size"
+    elif [[ "$log_started_before_file" == true ]]; then
+      offset=0
       pending_log_cursor="$inode $size"
     else
       offset="$size"

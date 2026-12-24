@@ -302,6 +302,7 @@ async fn sync_script_reads_the_first_log_created_after_startup() {
     fs::create_dir_all(&stats).unwrap();
     fs::create_dir_all(&logs).unwrap();
     fs::write(data.join("server.properties"), "level-name=my world\n").unwrap();
+    fs::write(data.join(".mcbot-log-cursor"), "123 456\n").unwrap();
     fs::write(
         data.join("usercache.json"),
         format!(r#"[{{"name":"Alex","uuid":"{ALEX}"}}]"#),
