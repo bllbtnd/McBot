@@ -1,4 +1,4 @@
-use super::{Dimension, Location, LocationStore};
+use super::{Dimension, EditLocationResult, Location, LocationStore};
 use std::{
     env,
     path::PathBuf,
@@ -62,5 +62,58 @@ async fn loading_duplicate_names_fails() {
 
     assert!(LocationStore::load(&path).await.is_err());
 
+    tokio::fs::remove_file(path).await.unwrap();
+}
+
+#[tokio::test]
+async fn editing_and_deleting_locations_persist_and_reject_duplicate_names() {
+    let path = temporary_file_path();
+    let store = LocationStore::load(&path).await.unwrap();
+    let first = Location {
+        name: "Main Base".to_string(),
+        coordinates: [0, 64, 0],
+        dimension: Dimension::Overworld,
+    };
+    let second = Location {
+        name: "Nether Hub".to_string(),
+        coordinates: [10, 70, 10],
+        dimension: Dimension::Nether,
+    };
+    assert!(store.add(first).await.unwrap());
+    assert!(store.add(second.clone()).await.unwrap());
+
+    assert!(matches!(
+        store
+            .edit(
+                "main base",
+                Location {
+                    name: "  end   Base ".to_string(),
+                    coordinates: [1, 2, 3],
+                    dimension: Dimension::End,
+                }
+            )
+            .await
+            .unwrap(),
+        EditLocationResult::Updated
+    ));
+    assert!(matches!(
+        store
+            .edit(
+                "End Base",
+                Location {
+                    name: "nether hub".to_string(),
+                    coordinates: [4, 5, 6],
+                    dimension: Dimension::Overworld,
+                }
+            )
+            .await
+            .unwrap(),
+        EditLocationResult::NameAlreadyExists
+    ));
+    assert!(store.delete(" END BASE ").await.unwrap());
+    assert!(!store.delete("missing").await.unwrap());
+
+    let reloaded_store = LocationStore::load(&path).await.unwrap();
+    assert_eq!(reloaded_store.list().await, vec![second]);
     tokio::fs::remove_file(path).await.unwrap();
 }

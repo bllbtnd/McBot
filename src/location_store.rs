@@ -55,6 +55,12 @@ pub struct LocationStore {
     locations: RwLock<Vec<Location>>,
 }
 
+pub enum EditLocationResult {
+    Updated,
+    NotFound,
+    NameAlreadyExists,
+}
+
 impl LocationStore {
     pub async fn load(path: impl Into<PathBuf>) -> Result<Self, Error> {
         let path = path.into();
@@ -126,6 +132,61 @@ impl LocationStore {
         updated_locations.push(location);
 
         // Save before updating memory so a failed write leaves the current list unchanged.
+        self.save(&updated_locations).await?;
+        *current_locations = updated_locations;
+
+        Ok(true)
+    }
+
+    pub async fn edit(
+        &self,
+        existing_name: &str,
+        mut location: Location,
+    ) -> Result<EditLocationResult, Error> {
+        let mut current_locations = self.locations.write().await;
+        let existing_name = normalize_location_name(existing_name).to_lowercase();
+        let Some(existing_index) = current_locations
+            .iter()
+            .position(|existing| existing.name.to_lowercase() == existing_name)
+        else {
+            return Ok(EditLocationResult::NotFound);
+        };
+
+        location.name = normalize_location_name(&location.name);
+        if location.name.is_empty() {
+            return Err(io::Error::new(ErrorKind::InvalidInput, "location name is empty").into());
+        }
+        let name_key = location.name.to_lowercase();
+        if current_locations
+            .iter()
+            .enumerate()
+            .any(|(index, existing)| {
+                index != existing_index && existing.name.to_lowercase() == name_key
+            })
+        {
+            return Ok(EditLocationResult::NameAlreadyExists);
+        }
+
+        let mut updated_locations = current_locations.clone();
+        updated_locations[existing_index] = location;
+        self.save(&updated_locations).await?;
+        *current_locations = updated_locations;
+
+        Ok(EditLocationResult::Updated)
+    }
+
+    pub async fn delete(&self, name: &str) -> Result<bool, Error> {
+        let mut current_locations = self.locations.write().await;
+        let name = normalize_location_name(name).to_lowercase();
+        let Some(index) = current_locations
+            .iter()
+            .position(|location| location.name.to_lowercase() == name)
+        else {
+            return Ok(false);
+        };
+
+        let mut updated_locations = current_locations.clone();
+        updated_locations.remove(index);
         self.save(&updated_locations).await?;
         *current_locations = updated_locations;
 

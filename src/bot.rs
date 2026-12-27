@@ -1017,6 +1017,8 @@ pub async fn run(config: Config) -> Result<(), Error> {
                 commands::start(),
                 commands::locations(),
                 commands::add_location(),
+                commands::location_edit(),
+                commands::location_delete(),
             ],
             ..Default::default()
         })

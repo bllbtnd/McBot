@@ -11,5 +11,5 @@ pub use announce::announce;
 pub use help::help;
 pub use lastseen::lastseen;
 pub use leaderboard::leaderboard;
-pub use locations::{add_location, locations};
+pub use locations::{add_location, location_delete, location_edit, locations};
 pub use status::{start, status};

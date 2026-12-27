@@ -82,8 +82,8 @@ To undo this, clear the custom start command and redeploy. The script only reads
 
 Use slash commands in the channel configured by `BOT_CHANNEL_ID`. If a command is run elsewhere, the bot privately points the user to the configured channel. All command responses are private to the person who ran the command.
 
-Use `/help` to privately view the full command guide. Use `/add-location` to save a location and `/locations` to view saved locations privately, optionally filtered by dimension.
-All `/add-location` fields are required. Names are trimmed, repeated spaces are collapsed, and words are title-cased. Names are unique after normalization, so the same location cannot be added twice. Coordinates must be whole numbers and are always shown as X, Y, Z. The dimension must be `overworld`, `nether`, or `end`.
+Use `/help` to privately view the full command guide. Use `/location-add` to save a location, `/location-edit` to update one, `/location-delete` to remove one, and `/locations` to view saved locations privately, optionally filtered by dimension.
+All `/location-add` and `/location-edit` fields are required. Editing requires the current location name and replaces its name, coordinates, and dimension. Names are trimmed, repeated spaces are collapsed, and words are title-cased. Names are unique after normalization, so the same location cannot be added or renamed twice. Coordinates must be whole numbers and are always shown as X, Y, Z. The dimension must be `overworld`, `nether`, or `end`.
 Locations are stored in `data/locations.json`. When running the Docker image, mount a persistent folder at `/app/data` (for example, `-v ./data:/app/data`) so the file survives container replacement.
 
 ## Announcements

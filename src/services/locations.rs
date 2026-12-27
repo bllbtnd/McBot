@@ -1,7 +1,7 @@
 //! Validates, creates, and filters saved Minecraft locations.
 
 use crate::{
-    location_store::{Dimension, Location, LocationStore},
+    location_store::{Dimension, EditLocationResult, Location, LocationStore},
     tools::text::normalize_location_name,
 };
 use std::str::FromStr;
@@ -14,6 +14,15 @@ pub enum AddLocationError {
 pub enum AddLocationResult {
     Added(Location),
     AlreadyExists,
+}
+
+pub enum EditLocationError {
+    InvalidInput(LocationInputError),
+    Storage(crate::Error),
+}
+
+pub enum DeleteLocationError {
+    Storage(crate::Error),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +65,31 @@ pub async fn save_location(
         Ok(false) => Ok(AddLocationResult::AlreadyExists),
         Err(error) => Err(AddLocationError::Storage(error)),
     }
+}
+
+pub async fn edit_location(
+    store: &LocationStore,
+    existing_name: &str,
+    name: &str,
+    coordinates: [i32; 3],
+    dimension: &str,
+) -> Result<EditLocationResult, EditLocationError> {
+    let location =
+        build_location(name, coordinates, dimension).map_err(EditLocationError::InvalidInput)?;
+    store
+        .edit(existing_name, location)
+        .await
+        .map_err(EditLocationError::Storage)
+}
+
+pub async fn delete_location(
+    store: &LocationStore,
+    name: &str,
+) -> Result<bool, DeleteLocationError> {
+    store
+        .delete(name)
+        .await
+        .map_err(DeleteLocationError::Storage)
 }
 
 pub fn filter_by_dimension(

@@ -3,9 +3,10 @@
 use crate::{
     Error,
     bot::{Context, check_bot_channel},
-    location_store::{Dimension, Location},
+    location_store::{Dimension, EditLocationResult, Location},
     services::locations::{
-        AddLocationError, AddLocationResult, LocationInputError, filter_by_dimension, save_location,
+        AddLocationError, AddLocationResult, DeleteLocationError, EditLocationError,
+        LocationInputError, delete_location, edit_location, filter_by_dimension, save_location,
     },
 };
 use poise::{
@@ -32,7 +33,7 @@ impl From<DimensionChoice> for Dimension {
 
 #[poise::command(
     slash_command,
-    rename = "add-location",
+    rename = "location-add",
     description_localized("en-US", "Save a Minecraft location")
 )]
 pub async fn add_location(
@@ -81,6 +82,91 @@ pub async fn add_location(
 
 #[poise::command(
     slash_command,
+    rename = "location-edit",
+    description_localized("en-US", "Edit a saved Minecraft location")
+)]
+pub async fn location_edit(
+    ctx: Context<'_>,
+    #[description = "The current name of the location"] existing_name: String,
+    #[description = "The updated name for this location"] name: String,
+    #[description = "Required whole-number X coordinate"] x: i32,
+    #[description = "Required whole-number Y coordinate"] y: i32,
+    #[description = "Required whole-number Z coordinate"] z: i32,
+    #[description = "overworld, nether, or end"] dimension: String,
+) -> Result<(), Error> {
+    if !check_bot_channel(&ctx).await? {
+        return Ok(());
+    }
+
+    match edit_location(
+        &ctx.data().locations,
+        &existing_name,
+        &name,
+        [x, y, z],
+        &dimension,
+    )
+    .await
+    {
+        Ok(EditLocationResult::Updated) => {
+            ctx.say(format!("Updated **{}**.", name.trim())).await?;
+        }
+        Ok(EditLocationResult::NotFound) => {
+            ctx.say("I couldn't find a location with that name.")
+                .await?;
+        }
+        Ok(EditLocationResult::NameAlreadyExists) => {
+            ctx.say("Another location already uses that name.").await?;
+        }
+        Err(EditLocationError::InvalidInput(LocationInputError::EmptyName)) => {
+            ctx.say("Please give the location a name.").await?;
+        }
+        Err(EditLocationError::InvalidInput(LocationInputError::InvalidDimension)) => {
+            ctx.say("Dimension must be `overworld`, `nether`, or `end`.")
+                .await?;
+        }
+        Err(EditLocationError::Storage(error)) => {
+            eprintln!("Failed to edit location: {error}");
+            ctx.say("I couldn't edit that location. Please try again later.")
+                .await?;
+        }
+    }
+
+    Ok(())
+}
+
+#[poise::command(
+    slash_command,
+    rename = "location-delete",
+    description_localized("en-US", "Delete a saved Minecraft location")
+)]
+pub async fn location_delete(
+    ctx: Context<'_>,
+    #[description = "The name of the location to delete"] name: String,
+) -> Result<(), Error> {
+    if !check_bot_channel(&ctx).await? {
+        return Ok(());
+    }
+
+    match delete_location(&ctx.data().locations, &name).await {
+        Ok(true) => {
+            ctx.say(format!("Deleted **{}**.", name.trim())).await?;
+        }
+        Ok(false) => {
+            ctx.say("I couldn't find a location with that name.")
+                .await?;
+        }
+        Err(DeleteLocationError::Storage(error)) => {
+            eprintln!("Failed to delete location: {error}");
+            ctx.say("I couldn't delete that location. Please try again later.")
+                .await?;
+        }
+    }
+
+    Ok(())
+}
+
+#[poise::command(
+    slash_command,
     description_localized("en-US", "Show saved Minecraft locations privately")
 )]
 pub async fn locations(
@@ -112,7 +198,7 @@ fn locations_embed(locations: Vec<Location>, dimension: Option<Dimension>) -> Cr
                 None => "No locations have been added yet.".to_string(),
             })
             .color(Colour::from_rgb(69, 130, 91))
-            .footer(CreateEmbedFooter::new("Use /add-location to save a place."));
+            .footer(CreateEmbedFooter::new("Use /location-add to save a place."));
     }
 
     let mut embed = CreateEmbed::new()
@@ -123,7 +209,7 @@ fn locations_embed(locations: Vec<Location>, dimension: Option<Dimension>) -> Cr
         })
         .color(Colour::from_rgb(69, 130, 91))
         .footer(CreateEmbedFooter::new(
-            "Coordinates are X, Y, Z. Use /add-location to add another.",
+            "Coordinates are X, Y, Z. Use /location-add to add another.",
         ));
 
     for location in locations {

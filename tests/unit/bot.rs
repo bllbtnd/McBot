@@ -269,6 +269,8 @@ fn command_guide_lists_slash_commands_and_their_arguments() {
             commands::status(),
             commands::locations(),
             commands::add_location(),
+            commands::location_edit(),
+            commands::location_delete(),
         ],
         ChannelId::new(123),
         "McBot",
@@ -291,7 +293,7 @@ fn command_guide_lists_slash_commands_and_their_arguments() {
         guide["fields"][1]["value"]
             .as_str()
             .unwrap()
-            .contains("Slash commands: **4**")
+            .contains("Slash commands: **6**")
     );
     assert!(
         guide["fields"]
@@ -302,10 +304,20 @@ fn command_guide_lists_slash_commands_and_their_arguments() {
                 && field["value"].as_str().unwrap().contains("[dimension]"))
     );
     assert!(guide["fields"].as_array().unwrap().iter().any(|field| {
-        field["name"] == "/add-location"
+        field["name"] == "/location-add"
             && field["value"]
                 .as_str()
                 .unwrap()
                 .contains("<name> <x> <y> <z> <dimension>")
+    }));
+    assert!(guide["fields"].as_array().unwrap().iter().any(|field| {
+        field["name"] == "/location-edit"
+            && field["value"]
+                .as_str()
+                .unwrap()
+                .contains("<existing_name> <name> <x> <y> <z> <dimension>")
+    }));
+    assert!(guide["fields"].as_array().unwrap().iter().any(|field| {
+        field["name"] == "/location-delete" && field["value"].as_str().unwrap().contains("<name>")
     }));
 }
