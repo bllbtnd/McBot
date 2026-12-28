@@ -79,6 +79,25 @@ async fn connections_can_be_found_by_discord_username_and_removed_persistently()
     tokio::fs::remove_dir_all(directory).await.unwrap();
 }
 
+#[tokio::test]
+async fn minecraft_username_is_found_only_for_the_linked_discord_account() {
+    let (path, directory) = test_path();
+    let store = ConnectionStore::load(&path).await.unwrap();
+    store.link(31, "discord-one", "Player_1").await.unwrap();
+    store.link(32, "discord-two", "Player_2").await.unwrap();
+
+    assert_eq!(
+        store.minecraft_username(32).await.as_deref(),
+        Some("Player_2")
+    );
+    assert_eq!(store.minecraft_username(33).await, None);
+
+    store.remove(32).await.unwrap();
+    assert_eq!(store.minecraft_username(32).await, None);
+
+    tokio::fs::remove_dir_all(directory).await.unwrap();
+}
+
 #[test]
 fn minecraft_names_match_java_username_rules() {
     assert!(valid_minecraft_username("abc"));

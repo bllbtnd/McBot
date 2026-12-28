@@ -97,4 +97,6 @@ Locations are stored in `data/locations.json`. When running the Docker image, mo
 
 Use `/announce` to preview a message privately. Choose **Edit** to revise it, **Cancel** to discard it or **Send** to post in `ANNOUNCEMENTS_CHANNEL_ID` and Minecraft chat. Discord announcements display a notice that they are automatically deleted after 24 hours. The preview expires after three minutes, including time spent editing. Only the original author can confirm. A private receipt shows each delivery result separately.
 
+Minecraft chat shows the author's Minecraft username saved by `/connect`; the Discord post shows their Discord username. Members without a saved connection appear under their Discord username in both places.
+
 The message is trimmed, control characters and newlines are replaced with spaces, and its cleaned length must be 1-256 characters. The optional color can be `gold`, `aqua`, `green`, `red`, `yellow`, `white`, or `gray`; the Discord embed uses the same color. Discord replies are private. If Minecraft is offline, the message still appears in Discord and the command tells you it was sent there only.
