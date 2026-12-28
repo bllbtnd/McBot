@@ -2,7 +2,7 @@
 
 use crate::{
     Error,
-    bot::{Context, check_bot_channel},
+    bot::{CONNECT_REQUIREMENT_NOTICE, Context, check_bot_channel},
 };
 use poise::CreateReply;
 
@@ -18,8 +18,13 @@ pub async fn help(ctx: Context<'_>) -> Result<(), Error> {
     let guide = ctx.data().command_guide.read().await.clone();
     match guide {
         Some(guide) => {
-            ctx.send(CreateReply::default().embed(guide).ephemeral(true))
-                .await?;
+            ctx.send(
+                CreateReply::default()
+                    .content(CONNECT_REQUIREMENT_NOTICE)
+                    .embed(guide)
+                    .ephemeral(true),
+            )
+            .await?;
         }
         None => {
             ctx.say("The bot guide is not ready yet. Please try again shortly.")

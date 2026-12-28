@@ -19,6 +19,7 @@ use std::{
 };
 
 pub const MEMBER_ROLE_ID: u64 = 1_587_014_608_831_381_696;
+pub const CONNECT_REQUIREMENT_NOTICE: &str = "⚠️ `/connect` can whitelist you only while Minecraft is running; use `/start` first if it is offline. `/start` is available without the member role.";
 
 const NON_BOT_MESSAGE_DELETE_DELAY: Duration = Duration::from_secs(60);
 const ANNOUNCEMENT_DELETE_DELAY: Duration = Duration::from_hours(24);
@@ -868,7 +869,6 @@ fn build_command_guide(
         .title("⛏️ Minecraft Server Bot | Command Guide")
         .description(format!(
             "Run these slash commands in <#{bot_channel_id}>. Replies are private and visible only to you.\n\n\
-             ⚠️ `/connect` can whitelist you only while Minecraft is running; use `/start` first if it is offline. `/start` is available without the member role.\n\n\
              🟢 **Online** · Restarted <t:{started_at}:F> (<t:{started_at}:R>)."
         ))
         .color(serenity::Colour::from_rgb(69, 130, 91))
@@ -965,13 +965,23 @@ async fn publish_or_update_command_guide(
             }
 
             message
-                .edit(ctx, EditMessage::new().content("").embed(guide))
+                .edit(
+                    ctx,
+                    EditMessage::new()
+                        .content(CONNECT_REQUIREMENT_NOTICE)
+                        .embed(guide),
+                )
                 .await?;
             Ok((message.id, false))
         }
         None => {
             let message = bot_channel_id
-                .send_message(ctx, CreateMessage::new().embed(guide))
+                .send_message(
+                    ctx,
+                    CreateMessage::new()
+                        .content(CONNECT_REQUIREMENT_NOTICE)
+                        .embed(guide),
+                )
                 .await?;
             Ok((message.id, true))
         }

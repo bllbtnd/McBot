@@ -1,6 +1,7 @@
 use super::{
-    HOTLINE_THREAD_GUIDE, HotlineCleanupDecision, HotlineThreadRegistry, HotlineTimerEvent,
-    build_command_guide, has_admin_permission, message_cleanup_delay, wait_for_hotline_cleanup,
+    CONNECT_REQUIREMENT_NOTICE, HOTLINE_THREAD_GUIDE, HotlineCleanupDecision,
+    HotlineThreadRegistry, HotlineTimerEvent, build_command_guide, has_admin_permission,
+    message_cleanup_delay, wait_for_hotline_cleanup,
 };
 use crate::commands;
 use poise::serenity_prelude::{ChannelId, Permissions, UserId};
@@ -296,13 +297,8 @@ fn command_guide_lists_slash_commands_and_their_arguments() {
             .unwrap()
             .contains("Slash commands: **7**")
     );
-    assert!(
-        guide["description"]
-            .as_str()
-            .unwrap()
-            .contains("only while Minecraft is running")
-    );
-    assert!(guide["description"].as_str().unwrap().contains("`/start`"));
+    assert!(CONNECT_REQUIREMENT_NOTICE.contains("only while Minecraft is running"));
+    assert!(CONNECT_REQUIREMENT_NOTICE.contains("`/start`"));
     assert!(
         guide["fields"]
             .as_array()
