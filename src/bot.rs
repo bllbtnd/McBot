@@ -435,7 +435,7 @@ fn is_admin_reaction(ctx: &serenity::Context, reaction: &serenity::Reaction) -> 
         .is_some_and(|guild| has_admin_permission(guild.member_permissions(member)))
 }
 
-fn has_admin_permission(permissions: serenity::Permissions) -> bool {
+pub(crate) fn has_admin_permission(permissions: serenity::Permissions) -> bool {
     permissions.contains(serenity::Permissions::ADMINISTRATOR)
 }
 
@@ -1046,6 +1046,7 @@ pub async fn run(config: Config) -> Result<(), Error> {
                 commands::lastseen(),
                 commands::announce(),
                 commands::connect(),
+                commands::disconnect(),
                 commands::start(),
                 commands::locations(),
                 commands::add_location(),

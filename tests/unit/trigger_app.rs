@@ -108,6 +108,23 @@ async fn whitelist_request_uses_the_api_key_header_and_accepts_an_empty_success_
     assert_eq!(body["user"], "PlayerName");
 }
 
+#[tokio::test]
+async fn whitelist_removal_uses_the_remove_endpoint_and_username_payload() {
+    let (base_url, server) = mock_server("200 OK", r#"{"message":"removed"}"#);
+    let app = TriggerApp::new(base_url, "test-key".to_string());
+
+    let reply = app.remove_from_whitelist("PlayerName").await.unwrap();
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.message, "removed");
+
+    let request = server.join().unwrap();
+    assert!(request.starts_with("POST /api/whitelist/remove HTTP/1.1"));
+    assert!(request.to_ascii_lowercase().contains("x-api-key: test-key"));
+    let body = request.split("\r\n\r\n").nth(1).unwrap();
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(body["user"], "PlayerName");
+}
+
 fn mock_server(status: &str, body: &'static str) -> (String, JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();

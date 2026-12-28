@@ -50,7 +50,7 @@ When the server is offline, **Start server** appears next to **Refresh**. The bu
 
 Members without the member role must use `/connect` in `BOT_CHANNEL_ID` and enter their Minecraft Java username. **The Minecraft server must be running for the whitelist request to work**; if it is offline, use `/start` and retry `/connect` once it is online. McBot sends `POST /api/whitelist` to the trigger app with `TRIGGER_API_KEY` in the `x-api-key` header and `{"user":"PlayerName"}` body. When the trigger app returns a successful HTTP status, McBot saves the Discord user ID and username plus the Minecraft username in `data/connections.json`, then grants role `1587014608831381696`. A Discord account can connect only once, and a Minecraft username cannot be linked to multiple Discord accounts.
 
-All bot commands except `/start` require the member role, and `/connect` is available only to members who do not have it. The bot needs **Manage Roles**, and its highest role must be above the member role in the Discord role hierarchy. Keep `/app/data` on persistent storage so saved account connections survive container replacement.
+All bot commands except `/start` require the member role, and `/connect` is available only to members who do not have it. Discord administrators can use `/disconnect <discord_username>` to remove the linked Minecraft username from the whitelist, revoke the member role, and delete the saved connection. The command matches the Discord username saved at connection time, not the server nickname. The bot needs **Manage Roles**, and its highest role must be above the member role in the Discord role hierarchy. Keep `/app/data` on persistent storage so saved account connections survive container replacement.
 
 ## Leaderboard
 

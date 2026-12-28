@@ -50,6 +50,35 @@ async fn connections_persist_and_prevent_relinking_or_duplicate_minecraft_names(
     tokio::fs::remove_dir_all(directory).await.unwrap();
 }
 
+#[tokio::test]
+async fn connections_can_be_found_by_discord_username_and_removed_persistently() {
+    let (path, directory) = test_path();
+    let store = ConnectionStore::load(&path).await.unwrap();
+    store.link(31, "DiscordName", "Player_1").await.unwrap();
+
+    let matches = store.find_by_discord_username("discordname").await;
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].minecraft_username, "Player_1");
+    assert_eq!(store.remove(31).await.unwrap().unwrap(), matches[0]);
+    assert!(
+        store
+            .find_by_discord_username("DiscordName")
+            .await
+            .is_empty()
+    );
+
+    drop(store);
+    assert!(
+        ConnectionStore::load(&path)
+            .await
+            .unwrap()
+            .find_by_discord_username("DiscordName")
+            .await
+            .is_empty()
+    );
+    tokio::fs::remove_dir_all(directory).await.unwrap();
+}
+
 #[test]
 fn minecraft_names_match_java_username_rules() {
     assert!(valid_minecraft_username("abc"));

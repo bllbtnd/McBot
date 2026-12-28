@@ -156,6 +156,36 @@ impl ConnectionStore {
         ConnectionResult::Connected
     }
 
+    pub async fn find_by_discord_username(&self, discord_username: &str) -> Vec<Connection> {
+        self.connections
+            .read()
+            .await
+            .iter()
+            .filter(|connection| {
+                connection
+                    .discord_username
+                    .eq_ignore_ascii_case(discord_username)
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub async fn remove(&self, discord_user_id: u64) -> Result<Option<Connection>, Error> {
+        let mut connections = self.connections.write().await;
+        let Some(index) = connections
+            .iter()
+            .position(|connection| connection.discord_user_id == discord_user_id)
+        else {
+            return Ok(None);
+        };
+
+        let mut updated_connections = connections.clone();
+        let removed = updated_connections.remove(index);
+        self.save(&updated_connections).await?;
+        *connections = updated_connections;
+        Ok(Some(removed))
+    }
+
     async fn save(&self, connections: &[Connection]) -> Result<(), Error> {
         if let Some(parent) = self.path.parent()
             && !parent.as_os_str().is_empty()
