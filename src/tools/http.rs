@@ -25,11 +25,11 @@ impl AuthenticatedHttpClient {
     }
 
     pub(crate) async fn get(&self, path: &str) -> Result<JsonApiResponse, Error> {
-        self.send(Method::GET, path, None).await
+        self.send(Method::GET, path, None, false).await
     }
 
     pub(crate) async fn post(&self, path: &str) -> Result<JsonApiResponse, Error> {
-        self.send(Method::POST, path, None).await
+        self.send(Method::POST, path, None, false).await
     }
 
     pub(crate) async fn post_json(
@@ -37,7 +37,15 @@ impl AuthenticatedHttpClient {
         path: &str,
         body: Value,
     ) -> Result<JsonApiResponse, Error> {
-        self.send(Method::POST, path, Some(body)).await
+        self.send(Method::POST, path, Some(body), false).await
+    }
+
+    pub(crate) async fn post_json_with_api_key(
+        &self,
+        path: &str,
+        body: Value,
+    ) -> Result<JsonApiResponse, Error> {
+        self.send(Method::POST, path, Some(body), true).await
     }
 
     async fn send(
@@ -45,16 +53,27 @@ impl AuthenticatedHttpClient {
         method: Method,
         path: &str,
         body: Option<Value>,
+        use_api_key_header: bool,
     ) -> Result<JsonApiResponse, Error> {
         let url = format!("{}{}", self.base_url.trim_end_matches('/'), path);
-        let mut request = self.client.request(method, url).bearer_auth(&self.api_key);
+        let mut request = self.client.request(method, url);
+        request = if use_api_key_header {
+            request.header("x-api-key", &self.api_key)
+        } else {
+            request.bearer_auth(&self.api_key)
+        };
         if let Some(json_body) = body {
             request = request.json(&json_body);
         }
 
         let response = request.send().await?;
         let status = response.status();
-        let body = response.json().await?;
+        let bytes = response.bytes().await?;
+        let body = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes)?
+        };
 
         Ok(JsonApiResponse { status, body })
     }

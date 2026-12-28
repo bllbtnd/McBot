@@ -84,6 +84,19 @@ impl TriggerApp {
             message,
         })
     }
+
+    pub async fn whitelist(&self, username: &str) -> Result<ApiReply<()>, Error> {
+        let response = self
+            .http_api
+            .post_json_with_api_key("/api/whitelist", serde_json::json!({"user": username}))
+            .await?;
+
+        Ok(ApiReply {
+            status: response.status,
+            data: None,
+            message: response_message(&response.body),
+        })
+    }
 }
 
 fn response_message(body: &serde_json::Value) -> String {

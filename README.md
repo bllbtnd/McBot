@@ -7,6 +7,7 @@ A beginner-friendly Discord bot for checking and starting a Minecraft server thr
 - `src/main.rs` starts the program.
 - `src/config.rs` reads and validates settings from environment variables.
 - `src/bot.rs` connects to Discord and registers the slash commands.
+- `src/connection_store.rs` saves Discord-to-Minecraft account connections.
 - `src/commands/` contains one file for each Discord command.
 - `src/location_store.rs` loads and saves locations in a JSON file.
 - `src/player_stats.rs` saves the latest player totals, and `src/stats_server.rs` receives them from the Minecraft server.
@@ -44,6 +45,12 @@ In `HOTLINE_CHANNEL_ID`, every human post gets a thread with reporting instructi
 Use `/status` for a private card with the last check time, player count, player names and latency. A dash means latency was unavailable. The card distinguishes a confirmed offline server from a failed check. **Refresh** updates the same card for five minutes. Run `/status` again after the buttons expire.
 
 When the server is offline, **Start server** appears next to **Refresh**. The button and `/start` (formerly `/redeploy`) both check the server immediately before calling the existing `POST /api/redeploy` endpoint. If the server is online or status is unavailable, the bot skips the request. A queued start means the service accepted the request. Refresh to see when the server is online.
+
+## Member access and Minecraft whitelist
+
+Members without the member role must use `/connect` in `BOT_CHANNEL_ID` and enter their Minecraft Java username. McBot sends `POST /api/whitelist` to the trigger app with `TRIGGER_API_KEY` in the `x-api-key` header and `{"user":"PlayerName"}` body. When the trigger app returns a successful HTTP status, McBot saves the Discord user ID and username plus the Minecraft username in `data/connections.json`, then grants role `1587014608831381696`. A Discord account can connect only once, and a Minecraft username cannot be linked to multiple Discord accounts.
+
+All other bot commands require the member role, and `/connect` is available only to members who do not have it. The bot needs **Manage Roles**, and its highest role must be above the member role in the Discord role hierarchy. Keep `/app/data` on persistent storage so saved account connections survive container replacement.
 
 ## Leaderboard
 

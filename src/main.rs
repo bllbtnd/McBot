@@ -3,6 +3,7 @@
 mod bot;
 mod commands;
 mod config;
+mod connection_store;
 mod hotline_store;
 mod location_store;
 mod player_stats;

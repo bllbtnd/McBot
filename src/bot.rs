@@ -3,6 +3,7 @@
 use crate::{
     Error, commands,
     config::Config,
+    connection_store::ConnectionStore,
     hotline_store::{HotlineReservation, HotlineStore, HotlineThreadRecord},
     location_store::LocationStore,
     player_stats::PlayerStatsStore,
@@ -16,6 +17,8 @@ use std::{
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+pub const MEMBER_ROLE_ID: u64 = 1_587_014_608_831_381_696;
 
 const NON_BOT_MESSAGE_DELETE_DELAY: Duration = Duration::from_secs(60);
 const ANNOUNCEMENT_DELETE_DELAY: Duration = Duration::from_hours(24);
@@ -117,21 +120,45 @@ struct HotlineTimerTask {
 pub struct BotData {
     pub trigger_app: TriggerApp,
     pub start_lock: tokio::sync::Mutex<()>,
+    pub connection_lock: tokio::sync::Mutex<()>,
     pub bot_channel_id: serenity::ChannelId,
     pub announcements_channel_id: serenity::ChannelId,
     pub locations: LocationStore,
+    pub connections: ConnectionStore,
     pub player_stats: Arc<PlayerStatsStore>,
     pub command_guide: tokio::sync::RwLock<Option<CreateEmbed>>,
 }
 
 pub type Context<'a> = poise::Context<'a, Arc<BotData>, Error>;
 
-pub async fn check_bot_channel(ctx: &Context<'_>) -> Result<bool, Error> {
+pub async fn check_bot_channel_only(ctx: &Context<'_>) -> Result<bool, Error> {
     ctx.defer_ephemeral().await?;
 
     let bot_channel_id = ctx.data().bot_channel_id;
     if ctx.channel_id() != bot_channel_id {
         ctx.say(format!("Please use <#{bot_channel_id}> for bot commands."))
+            .await?;
+        return Ok(false);
+    }
+
+    Ok(true)
+}
+
+pub async fn check_bot_channel(ctx: &Context<'_>) -> Result<bool, Error> {
+    if !check_bot_channel_only(ctx).await? {
+        return Ok(false);
+    }
+
+    let Some(member) = ctx.author_member().await else {
+        ctx.say("This command is only available in the Discord server.")
+            .await?;
+        return Ok(false);
+    };
+    if !member
+        .roles
+        .contains(&serenity::RoleId::new(MEMBER_ROLE_ID))
+    {
+        ctx.say("You need the member role to use this command. Run `/connect` first.")
             .await?;
         return Ok(false);
     }
@@ -971,6 +998,7 @@ async fn start_stats_server(api_key: Option<String>, port: u16, store: Arc<Playe
 
 pub async fn run(config: Config) -> Result<(), Error> {
     let locations = LocationStore::load("data/locations.json").await?;
+    let connections = ConnectionStore::load("data/connections.json").await?;
     let hotline_store = Arc::new(HotlineStore::load("data/hotline_threads.json").await?);
     let player_stats = Arc::new(PlayerStatsStore::load("data/player_stats.json").await?);
     start_stats_server(
@@ -997,9 +1025,11 @@ pub async fn run(config: Config) -> Result<(), Error> {
     let bot_data = Arc::new(BotData {
         trigger_app: TriggerApp::new(config.trigger_app_url, config.trigger_api_key),
         start_lock: tokio::sync::Mutex::new(()),
+        connection_lock: tokio::sync::Mutex::new(()),
         bot_channel_id,
         announcements_channel_id,
         locations,
+        connections,
         player_stats,
         command_guide: tokio::sync::RwLock::new(None),
     });
@@ -1014,6 +1044,7 @@ pub async fn run(config: Config) -> Result<(), Error> {
                 commands::leaderboard(),
                 commands::lastseen(),
                 commands::announce(),
+                commands::connect(),
                 commands::start(),
                 commands::locations(),
                 commands::add_location(),
