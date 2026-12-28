@@ -156,6 +156,15 @@ impl ConnectionStore {
         ConnectionResult::Connected
     }
 
+    pub async fn minecraft_username(&self, discord_user_id: u64) -> Option<String> {
+        self.connections
+            .read()
+            .await
+            .iter()
+            .find(|connection| connection.discord_user_id == discord_user_id)
+            .map(|connection| connection.minecraft_username.clone())
+    }
+
     pub async fn find_by_discord_username(&self, discord_username: &str) -> Vec<Connection> {
         self.connections
             .read()

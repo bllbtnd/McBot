@@ -172,9 +172,16 @@ pub async fn announce(
         eprintln!("Failed to post announcement to Discord: {error}");
     }
 
+    // Members without a saved `/connect` link keep their Discord name in Minecraft.
+    let minecraft_username = ctx
+        .data()
+        .connections
+        .minecraft_username(ctx.author().id.get())
+        .await
+        .unwrap_or_else(|| username.clone());
     let minecraft_result = send_to_minecraft(
         &ctx.data().trigger_app,
-        &username,
+        &minecraft_username,
         &draft_message,
         color.map(AnnouncementColorValue::from),
     )
