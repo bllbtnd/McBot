@@ -2,7 +2,7 @@
 
 use crate::{
     Error,
-    bot::{Context, check_bot_channel},
+    bot::{Context, check_bot_channel, check_bot_channel_only},
     services::server::{self, ServerCheck, StartResult, StatusAction},
     trigger_app::ServerStatus,
 };
@@ -22,7 +22,7 @@ use std::time::Duration;
     description_localized("en-US", "Check server status, latency and who is playing")
 )]
 pub async fn status(ctx: Context<'_>) -> Result<(), Error> {
-    show_card(ctx, StatusAction::Check).await
+    show_card(ctx, StatusAction::Check, true).await
 }
 
 #[poise::command(
@@ -30,7 +30,7 @@ pub async fn status(ctx: Context<'_>) -> Result<(), Error> {
     description_localized("en-US", "Start the Minecraft server if it is offline")
 )]
 pub async fn start(ctx: Context<'_>) -> Result<(), Error> {
-    show_card(ctx, StatusAction::Start).await
+    show_card(ctx, StatusAction::Start, false).await
 }
 
 struct Card {
@@ -38,8 +38,17 @@ struct Card {
     can_start: bool,
 }
 
-async fn show_card(ctx: Context<'_>, action: StatusAction) -> Result<(), Error> {
-    if !check_bot_channel(&ctx).await? {
+async fn show_card(
+    ctx: Context<'_>,
+    action: StatusAction,
+    require_member_role: bool,
+) -> Result<(), Error> {
+    let can_use_command = if require_member_role {
+        check_bot_channel(&ctx).await?
+    } else {
+        check_bot_channel_only(&ctx).await?
+    };
+    if !can_use_command {
         return Ok(());
     }
 

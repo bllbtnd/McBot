@@ -267,6 +267,7 @@ fn command_guide_lists_slash_commands_and_their_arguments() {
         &[
             commands::help(),
             commands::status(),
+            commands::connect(),
             commands::locations(),
             commands::add_location(),
             commands::location_edit(),
@@ -293,8 +294,15 @@ fn command_guide_lists_slash_commands_and_their_arguments() {
         guide["fields"][1]["value"]
             .as_str()
             .unwrap()
-            .contains("Slash commands: **6**")
+            .contains("Slash commands: **7**")
     );
+    assert!(
+        guide["description"]
+            .as_str()
+            .unwrap()
+            .contains("only while Minecraft is running")
+    );
+    assert!(guide["description"].as_str().unwrap().contains("`/start`"));
     assert!(
         guide["fields"]
             .as_array()

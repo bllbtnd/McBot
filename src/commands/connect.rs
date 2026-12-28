@@ -9,7 +9,10 @@ use poise::serenity_prelude::{RoleId, builder::CreateEmbed};
 
 #[poise::command(
     slash_command,
-    description_localized("en-US", "Whitelist your Minecraft account and get the member role")
+    description_localized(
+        "en-US",
+        "Whitelist your Minecraft account and get the member role; the server must be running"
+    )
 )]
 pub async fn connect(
     ctx: Context<'_>,
@@ -69,7 +72,7 @@ pub async fn connect(
                 CreateEmbed::new()
                     .title("Minecraft whitelist failed")
                     .description(
-                        "The Minecraft account was not whitelisted. Please try again later.",
+                        "Whitelisting only works while Minecraft is running. Start it with `/start`, then try `/connect` again.",
                     ),
             ),
         )
